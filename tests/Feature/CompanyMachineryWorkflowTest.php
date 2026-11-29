@@ -536,6 +536,8 @@ class CompanyMachineryWorkflowTest extends TestCase
             ->get(route('gestionnaire.machinery.index'))
             ->assertOk()
             ->assertSee('Compresseur')
+            ->assertSee('<table', false)
+            ->assertDontSee('<article', false)
             ->assertSee('data-navigate-to="'.route('gestionnaire.machinery.show', $machinery).'"', false)
             ->assertDontSee('Bulldozer privé');
         $this->get(route('gestionnaire.machinery.show', $machinery))

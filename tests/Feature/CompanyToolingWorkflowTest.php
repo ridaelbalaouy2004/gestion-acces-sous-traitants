@@ -618,6 +618,8 @@ class CompanyToolingWorkflowTest extends TestCase
             ->get(route('gestionnaire.toolings.index'))
             ->assertOk()
             ->assertSee('Niveau laser')
+            ->assertSee('<table', false)
+            ->assertDontSee('<article', false)
             ->assertSee('data-navigate-to="'.route('gestionnaire.toolings.show', $tooling).'"', false)
             ->assertDontSee('Clé privée');
         $this->get(route('gestionnaire.toolings.show', $tooling))

@@ -1170,6 +1170,8 @@ class CompanyEmployeeWorkflowTest extends TestCase
             ->get(route('gestionnaire.employees.index'))
             ->assertOk()
             ->assertSee('Meriem Test')
+            ->assertSee('<table', false)
+            ->assertDontSee('<article', false)
             ->assertSee('data-navigate-to="'.route('gestionnaire.employees.show', $assignedEmployee).'"', false)
             ->assertDontSee('Inaccessible');
         $this->get(route('gestionnaire.employees.show', $foreignEmployee))->assertNotFound();

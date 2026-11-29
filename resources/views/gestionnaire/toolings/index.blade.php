@@ -61,60 +61,54 @@
             </div>
         </form>
 
-        <div class="space-y-4">
+        <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             @if ($toolings->isEmpty())
-                <div class="rounded-2xl border border-slate-200 bg-slate-50 px-6 py-14 text-center shadow-sm">
-                    <h3 class="text-lg font-semibold text-slate-900">Aucun outillage trouvé</h3>
-                    <p class="mt-2 text-sm text-slate-600">Aucun résultat ne correspond à vos filtres.</p>
+                <div class="px-6 py-10 text-center">
+                    <h3 class="text-sm font-semibold text-slate-800">Aucun outillage trouvé</h3>
+                    <p class="mt-1 text-sm text-slate-500">Aucun résultat ne correspond à vos filtres.</p>
                 </div>
             @else
-                <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                    @foreach ($toolings as $tooling)
-                        <article
-                            data-navigate-to="{{ route('gestionnaire.toolings.show', $tooling) }}"
-                            tabindex="0"
-                            aria-label="Examiner l’outillage {{ $tooling->designation }}"
-                            aria-keyshortcuts="Enter Space"
-                            class="group flex min-w-0 cursor-pointer flex-col rounded-2xl border border-slate-200 bg-slate-50 p-5 shadow-sm transition duration-150 hover:border-slate-300 hover:bg-slate-100/70 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164f43]"
-                        >
-                            <div class="flex min-w-0 items-start justify-between gap-3">
-                                <h3 class="min-w-0 break-words text-base font-semibold leading-6 text-slate-900">{{ $tooling->designation }}</h3>
-                                <span class="shrink-0">@include('shared.company-toolings.status', ['status' => $tooling->status])</span>
-                            </div>
-                            <dl class="mt-5 grid min-w-0 gap-x-4 gap-y-4 border-t border-slate-200 pt-4 sm:grid-cols-2">
-                                <div class="min-w-0">
-                                    <dt class="text-xs font-medium text-slate-500">Prestataire</dt>
-                                    <dd class="mt-1 break-words text-sm font-medium text-slate-800">{{ $tooling->company->prestataire->name }}</dd>
-                                </div>
-                                <div class="min-w-0">
-                                    <dt class="text-xs font-medium text-slate-500">Entreprise</dt>
-                                    <dd class="mt-1 break-words text-sm text-slate-700">{{ $tooling->company->name }}</dd>
-                                </div>
-                                <div class="min-w-0">
-                                    <dt class="text-xs font-medium text-slate-500">Catégorie</dt>
-                                    <dd class="mt-1 break-words text-sm text-slate-700">{{ $tooling->category }}</dd>
-                                </div>
-                                <div class="min-w-0">
-                                    <dt class="text-xs font-medium text-slate-500">Référence</dt>
-                                    <dd class="mt-1 break-words text-sm text-slate-700">{{ $tooling->internal_reference ?: $tooling->serial_number ?: 'Référence non renseignée' }}</dd>
-                                </div>
-                                <div class="min-w-0">
-                                    <dt class="text-xs font-medium text-slate-500">Quantité</dt>
-                                    <dd class="mt-1 break-words text-sm text-slate-700">{{ $tooling->quantity }}</dd>
-                                </div>
-                            </dl>
-                            <div class="mt-auto flex justify-end border-t border-slate-200 pt-4">
-                                <a href="{{ route('gestionnaire.toolings.show', $tooling) }}" class="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#164f43] transition hover:border-[#c7e4d3] hover:bg-[#d9eee2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164f43]">
-                                    Examiner
-                                    <svg viewBox="0 0 24 24" fill="none" class="h-4 w-4" aria-hidden="true">
-                                        <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                                    </svg>
-                                </a>
-                            </div>
-                        </article>
-                    @endforeach
+                <div class="overflow-x-auto">
+                    <table class="min-w-[1040px] divide-y divide-slate-200 text-left">
+                        <thead class="bg-slate-50">
+                            <tr>
+                                <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Outillage</th>
+                                <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Statut</th>
+                                <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Prestataire</th>
+                                <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Entreprise</th>
+                                <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Catégorie</th>
+                                <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Référence</th>
+                                <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Quantité</th>
+                                <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-200">
+                            @foreach ($toolings as $tooling)
+                                <tr
+                                    data-navigate-to="{{ route('gestionnaire.toolings.show', $tooling) }}"
+                                    tabindex="0"
+                                    aria-label="Examiner l’outillage {{ $tooling->designation }}"
+                                    aria-keyshortcuts="Enter Space"
+                                    class="cursor-pointer transition-colors hover:bg-blue-50/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-blue-700"
+                                >
+                                    <td class="whitespace-nowrap px-5 py-4 text-sm"><span class="font-semibold text-slate-800">{{ $tooling->designation }}</span></td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-sm">@include('shared.company-toolings.status', ['status' => $tooling->status, 'managerCompaniesPageStyle' => true])</td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->company->prestataire->name }}</td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->company->name }}</td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->category }}</td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->internal_reference ?: $tooling->serial_number ?: 'Référence non renseignée' }}</td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->quantity }}</td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-right text-sm">
+                                        <a href="{{ route('gestionnaire.toolings.show', $tooling) }}" class="rounded font-semibold text-blue-700 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">Examiner</a>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
                 </div>
-                <div class="rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4 shadow-sm">{{ $toolings->links() }}</div>
+                @if ($toolings->hasPages())
+                    <div class="border-t border-slate-200 px-5 py-4">{{ $toolings->links() }}</div>
+                @endif
             @endif
         </div>
     </section>
