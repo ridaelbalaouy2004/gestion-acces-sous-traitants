@@ -1,8 +1,10 @@
 //
 
 import { initializeFileDropzones } from './file-dropzone.js';
+import { initializeNavigationContext } from './navigation-context.js';
 
 initializeFileDropzones();
+initializeNavigationContext();
 
 const passwordToggle = document.querySelector('[data-toggle-password]');
 

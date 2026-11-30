@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\CheckRole;
+use App\Http\Middleware\PreserveQueryParametersOnRedirect;
 use App\Http\Middleware\RequireManagerPermission;
 use App\Http\Middleware\RequirePrimaryManager;
 use Illuminate\Foundation\Application;
@@ -15,6 +16,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->web(append: [
+            PreserveQueryParametersOnRedirect::class,
+        ]);
+
         $middleware->alias([
             'role' => CheckRole::class,
             'manager.permission' => RequireManagerPermission::class,

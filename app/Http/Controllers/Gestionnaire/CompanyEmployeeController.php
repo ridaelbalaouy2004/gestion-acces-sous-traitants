@@ -11,6 +11,7 @@ use App\Models\CompanyEmployeeDocument;
 use App\Models\CompanyEmployeeDocumentVersion;
 use App\Models\User;
 use App\Notifications\CompanyEmployeeWorkflowNotification;
+use App\Services\DocumentApprovalAuthorization;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -299,12 +300,20 @@ class CompanyEmployeeController extends Controller
         Request $request,
         CompanyEmployee $employee,
         CompanyEmployeeDocument $document,
+        DocumentApprovalAuthorization $approvalAuthorization,
+        ?int $delegatedPrestataireId = null,
     ): RedirectResponse {
         [$employee, $document] = $this->accessibleDocument($request, $employee, $document);
         $manager = $this->currentManager($request);
 
-        DB::transaction(function () use ($employee, $document, $manager): void {
-            $this->lockValidatedCompany($employee->company_id);
+        DB::transaction(function () use (
+            $employee,
+            $document,
+            $manager,
+            $approvalAuthorization,
+            $delegatedPrestataireId,
+        ): void {
+            $this->lockValidatedCompany($employee->company_id, $delegatedPrestataireId);
             $lockedEmployee = CompanyEmployee::query()
                 ->whereKey($employee->getKey())
                 ->lockForUpdate()
@@ -315,11 +324,7 @@ class CompanyEmployeeController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
             abort_unless($lockedDocument->status === CompanyEmployeeDocument::STATUS_PENDING, 409);
-            abort_unless(
-                ! $lockedDocument->versions()->where('is_current', true)->where('uploaded_by', $manager->getKey())->exists(),
-                409,
-                'Vous ne pouvez pas valider un document que vous avez vous-même déposé.',
-            );
+            $approvalAuthorization->assertCanApprove($manager, $lockedDocument->versions());
             $fromStatus = $lockedDocument->status;
             $lockedDocument->update([
                 'status' => CompanyEmployeeDocument::STATUS_VALIDATED,
@@ -345,12 +350,37 @@ class CompanyEmployeeController extends Controller
             ));
         });
 
-        return to_route('gestionnaire.employees.show', $employee)
-            ->with('status', 'Le document a été validé indépendamment de l’employé et des autres documents.');
+        return $this->employeeActionRedirect(
+            $employee,
+            $delegatedPrestataireId,
+            'Le document a été validé indépendamment de l’employé et des autres documents.',
+        );
     }
 
-    public function approveSelectedDocuments(Request $request, CompanyEmployee $employee): RedirectResponse
-    {
+    public function approveDelegatedDocument(
+        Request $request,
+        User $prestataire,
+        CompanyEmployee $employee,
+        CompanyEmployeeDocument $document,
+        DocumentApprovalAuthorization $approvalAuthorization,
+    ): RedirectResponse {
+        [$prestataire, $employee] = $this->accessibleDelegatedEmployeeContext($request, $prestataire, $employee);
+
+        return $this->approveDocument(
+            $request,
+            $employee,
+            $document,
+            $approvalAuthorization,
+            (int) $prestataire->getKey(),
+        );
+    }
+
+    public function approveSelectedDocuments(
+        Request $request,
+        CompanyEmployee $employee,
+        DocumentApprovalAuthorization $approvalAuthorization,
+        ?int $delegatedPrestataireId = null,
+    ): RedirectResponse {
         $employee = $this->accessibleEmployee($request, $employee);
         $manager = $this->currentManager($request);
         abort_unless($manager->hasPermission('employees.validate'), 403);
@@ -364,8 +394,14 @@ class CompanyEmployeeController extends Controller
         ]);
         $documentIds = array_values(array_unique(array_map('intval', $validated['document_ids'])));
 
-        $documents = DB::transaction(function () use ($employee, $manager, $documentIds) {
-            $this->lockValidatedCompany($employee->company_id);
+        $documents = DB::transaction(function () use (
+            $employee,
+            $manager,
+            $documentIds,
+            $approvalAuthorization,
+            $delegatedPrestataireId,
+        ) {
+            $this->lockValidatedCompany($employee->company_id, $delegatedPrestataireId);
             $lockedEmployee = CompanyEmployee::query()
                 ->whereKey($employee->getKey())
                 ->lockForUpdate()
@@ -393,11 +429,7 @@ class CompanyEmployeeController extends Controller
                     409,
                     'La sélection contient un document qui n’est plus en attente.',
                 );
-                abort_unless(
-                    ! $document->versions()->where('is_current', true)->where('uploaded_by', $manager->getKey())->exists(),
-                    409,
-                    'Vous ne pouvez pas valider un document que vous avez vous-même déposé.',
-                );
+                $approvalAuthorization->assertCanApprove($manager, $document->versions());
             }
 
             foreach ($documents as $document) {
@@ -435,14 +467,34 @@ class CompanyEmployeeController extends Controller
 
         $count = count($documentIds);
 
-        return to_route('gestionnaire.employees.show', $employee)
-            ->with('status', $count.' document'.($count > 1 ? 's validés.' : ' validé.'));
+        return $this->employeeActionRedirect(
+            $employee,
+            $delegatedPrestataireId,
+            $count.' document'.($count > 1 ? 's validés.' : ' validé.'),
+        );
+    }
+
+    public function approveSelectedDelegatedDocuments(
+        Request $request,
+        User $prestataire,
+        CompanyEmployee $employee,
+        DocumentApprovalAuthorization $approvalAuthorization,
+    ): RedirectResponse {
+        [$prestataire, $employee] = $this->accessibleDelegatedEmployeeContext($request, $prestataire, $employee);
+
+        return $this->approveSelectedDocuments(
+            $request,
+            $employee,
+            $approvalAuthorization,
+            (int) $prestataire->getKey(),
+        );
     }
 
     public function rejectDocument(
         Request $request,
         CompanyEmployee $employee,
         CompanyEmployeeDocument $document,
+        ?int $delegatedPrestataireId = null,
     ): RedirectResponse {
         [$employee, $document] = $this->accessibleDocument($request, $employee, $document);
         $manager = $this->currentManager($request);
@@ -453,8 +505,8 @@ class CompanyEmployeeController extends Controller
             'reason.min' => 'Le motif doit contenir au moins 10 caractères.',
         ]);
 
-        DB::transaction(function () use ($employee, $document, $manager, $validated): void {
-            $this->lockValidatedCompany($employee->company_id);
+        DB::transaction(function () use ($employee, $document, $manager, $validated, $delegatedPrestataireId): void {
+            $this->lockValidatedCompany($employee->company_id, $delegatedPrestataireId);
             $lockedEmployee = CompanyEmployee::query()
                 ->whereKey($employee->getKey())
                 ->lockForUpdate()
@@ -495,8 +547,22 @@ class CompanyEmployeeController extends Controller
             ));
         });
 
-        return to_route('gestionnaire.employees.show', $employee)
-            ->with('status', 'Le document a été rejeté et le statut global de l’employé a été actualisé.');
+        return $this->employeeActionRedirect(
+            $employee,
+            $delegatedPrestataireId,
+            'Le document a été rejeté et le statut global de l’employé a été actualisé.',
+        );
+    }
+
+    public function rejectDelegatedDocument(
+        Request $request,
+        User $prestataire,
+        CompanyEmployee $employee,
+        CompanyEmployeeDocument $document,
+    ): RedirectResponse {
+        [$prestataire, $employee] = $this->accessibleDelegatedEmployeeContext($request, $prestataire, $employee);
+
+        return $this->rejectDocument($request, $employee, $document, (int) $prestataire->getKey());
     }
 
     public function downloadDocument(
@@ -551,9 +617,12 @@ class CompanyEmployeeController extends Controller
         return $user;
     }
 
-    private function lockValidatedCompany(int $companyId): void
+    private function lockValidatedCompany(int $companyId, ?int $delegatedPrestataireId = null): void
     {
         $company = Company::query()->whereKey($companyId)->lockForUpdate()->firstOrFail();
+        if ($delegatedPrestataireId !== null) {
+            abort_unless((int) $company->prestataire_id === $delegatedPrestataireId, 404);
+        }
         abort_unless(
             $company->status === Company::STATUS_VALIDATED,
             409,
@@ -571,6 +640,45 @@ class CompanyEmployeeController extends Controller
             ->whereHas('company', fn (Builder $query) => $query
                 ->whereIn('prestataire_id', $manager->accessiblePrestataires()->select('users.id')))
             ->firstOrFail();
+    }
+
+    /**
+     * @return array{User, CompanyEmployee}
+     */
+    private function accessibleDelegatedEmployeeContext(
+        Request $request,
+        User $prestataire,
+        CompanyEmployee $employee,
+    ): array {
+        $manager = $this->currentManager($request);
+        abort_unless($manager->isPrimaryManager(), 403);
+
+        $prestataire = $manager->accessiblePrestataires()
+            ->whereKey($prestataire->getKey())
+            ->firstOrFail();
+        $employee = $this->accessibleEmployee($request, $employee);
+        abort_unless(
+            (int) $employee->company()->value('prestataire_id') === (int) $prestataire->getKey(),
+            404,
+        );
+
+        return [$prestataire, $employee];
+    }
+
+    private function employeeActionRedirect(
+        CompanyEmployee $employee,
+        ?int $prestataireId,
+        string $message,
+    ): RedirectResponse {
+        if ($prestataireId !== null) {
+            return to_route(
+                'gestionnaire.delegated.companies.show',
+                [$prestataireId, $employee->company_id],
+            )->with('status', $message);
+        }
+
+        return to_route('gestionnaire.employees.show', $employee)
+            ->with('status', $message);
     }
 
     private function accessibleSubmittedEmployee(Request $request, CompanyEmployee $employee): CompanyEmployee

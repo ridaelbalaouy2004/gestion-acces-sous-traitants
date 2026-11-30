@@ -102,6 +102,39 @@
                     @endif
                 </div>
                 @include('shared.document-rejection-reason', ['document' => $document])
+                @if ($document->exists && $document->status === \App\Models\CompanyDocument::STATUS_PENDING)
+                    <div class="mt-5 flex flex-col gap-5 border-t border-slate-200 pt-4">
+                        @if (auth()->user()->hasPermission('entreprises.validate'))
+                            <form method="POST" action="{{ route('gestionnaire.delegated.companies.documents.approve', [$prestataire, $record, $document]) }}">
+                                @csrf
+                                <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#164f43] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#123e36]">
+                                    Valider ce document
+                                </button>
+                            </form>
+                        @endif
+                        @if (auth()->user()->hasPermission('entreprises.reject'))
+                            <form method="POST" action="{{ route('gestionnaire.delegated.companies.documents.reject', [$prestataire, $record, $document]) }}" class="max-w-2xl">
+                                @csrf
+                                <label for="delegated-company-document-reason-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">
+                                    Motif du rejet <span class="text-red-600" aria-hidden="true">*</span>
+                                </label>
+                                <textarea
+                                    id="delegated-company-document-reason-{{ $document->id }}"
+                                    name="reason"
+                                    rows="3"
+                                    minlength="10"
+                                    maxlength="2000"
+                                    required
+                                    class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900"
+                                >{{ old('reason') }}</textarea>
+                                @error('reason')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
+                                <button type="submit" class="mt-3 inline-flex min-h-10 items-center justify-center rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-800">
+                                    Rejeter ce document
+                                </button>
+                            </form>
+                        @endif
+                    </div>
+                @endif
                 <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-4 space-y-3">
                     @csrf
                     <x-file-upload
@@ -130,7 +163,7 @@
             class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3"
         >
             @csrf
-            <p class="text-sm text-slate-600">Sélectionnez les documents en attente que vous avez déposés pour ce Prestataire.</p>
+            <p class="text-sm text-slate-600">Sélectionnez les documents en attente de ce Prestataire.</p>
             <button
                 type="submit"
                 data-delegated-company-document-submit
@@ -170,7 +203,7 @@
         'theme' => 'green',
     ])
 @elseif ($kind === 'employee')
-    <section class="space-y-4">
+    <section class="space-y-4" data-bulk-document-approval>
         <div class="flex items-start justify-between gap-3">
             <div>
                 <h3 class="text-lg font-bold text-slate-900">Documents de l’employé</h3>
@@ -200,7 +233,26 @@
                             @endif
                         </p>
                     </div>
-                    @include('shared.company-employees.status', ['status' => $document->status])
+                    <div class="flex flex-wrap items-center gap-2">
+                        @if (
+                            $document->status === \App\Models\CompanyEmployeeDocument::STATUS_PENDING
+                            && $company->status === \App\Models\Company::STATUS_VALIDATED
+                            && auth()->user()->hasPermission('employees.validate')
+                        )
+                            <label class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">
+                                <input
+                                    type="checkbox"
+                                    name="document_ids[]"
+                                    value="{{ $document->getKey() }}"
+                                    form="delegated-employee-document-form-{{ $record->id }}"
+                                    data-bulk-document-checkbox
+                                    class="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+                                >
+                                Sélectionner
+                            </label>
+                        @endif
+                        @include('shared.company-employees.status', ['status' => $document->status])
+                    </div>
                 </div>
                 @if ($document->file_path)
                     <div class="mt-4 flex flex-wrap items-center gap-3">
@@ -219,6 +271,56 @@
                     </div>
                 @endif
                 @include('shared.document-rejection-reason', ['document' => $document])
+                @if (
+                    $document->status === \App\Models\CompanyEmployeeDocument::STATUS_PENDING
+                    && (auth()->user()->hasPermission('employees.validate') || auth()->user()->hasPermission('employees.reject'))
+                )
+                    <div class="flex flex-col gap-5 border-t border-slate-100 pt-5">
+                        @if (auth()->user()->hasPermission('employees.validate'))
+                            @if ($company->status === \App\Models\Company::STATUS_VALIDATED)
+                                <form
+                                    method="POST"
+                                    action="{{ route('gestionnaire.delegated.employees.documents.approve', [$prestataire, $record, $document]) }}"
+                                >
+                                    @csrf
+                                    <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+                                        Valider ce document
+                                    </button>
+                                </form>
+                            @else
+                                <button type="button" disabled class="inline-flex min-h-10 cursor-not-allowed items-center justify-center rounded-lg bg-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-600">
+                                    Valider ce document
+                                </button>
+                                <p class="text-sm text-amber-900">La validation de cette ressource est impossible tant que l’entreprise associée n’est pas validée.</p>
+                            @endif
+                        @endif
+                        @if (auth()->user()->hasPermission('employees.reject'))
+                            <form
+                                method="POST"
+                                action="{{ route('gestionnaire.delegated.employees.documents.reject', [$prestataire, $record, $document]) }}"
+                                class="max-w-2xl"
+                            >
+                                @csrf
+                                <label for="delegated-document-reason-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">
+                                    Motif du rejet <span class="text-red-600" aria-hidden="true">*</span>
+                                </label>
+                                <textarea
+                                    id="delegated-document-reason-{{ $document->id }}"
+                                    name="reason"
+                                    rows="3"
+                                    minlength="10"
+                                    maxlength="2000"
+                                    required
+                                    class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900"
+                                >{{ old('reason') }}</textarea>
+                                @error('reason')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
+                                <button type="submit" class="mt-3 inline-flex min-h-10 items-center justify-center rounded-lg bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800">
+                                    Rejeter ce document
+                                </button>
+                            </form>
+                        @endif
+                    </div>
+                @endif
                 <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                     @csrf
                     <div class="grid gap-4 sm:grid-cols-2">
@@ -245,6 +347,16 @@
                 </div>
             </details>
         @endforeach
+        @if (
+            $company->status === \App\Models\Company::STATUS_VALIDATED
+            && auth()->user()->hasPermission('employees.validate')
+        )
+            @include('shared.bulk-document-approval', [
+                'action' => route('gestionnaire.delegated.employees.documents.approve-selected', [$prestataire, $record]),
+                'description' => 'Sélectionnez uniquement les documents en attente de cet employé.',
+                'formId' => 'delegated-employee-document-form-'.$record->id,
+            ])
+        @endif
         @include('shared.company-document-version-history', [
             'documents' => $documents,
             'resource' => $record,

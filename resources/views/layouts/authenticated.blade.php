@@ -192,7 +192,7 @@
                         <span class="user-avatar flex h-10 w-10 items-center justify-center rounded-full text-sm font-semibold text-white" aria-hidden="true">
                             {{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}
                         </span>
-                        <form method="POST" action="{{ route('logout') }}">
+                        <form method="POST" action="{{ route('logout') }}" data-preserve-navigation="false">
                             @csrf
                             <button type="submit" class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-3.5 sm:text-sm">
                                 Déconnexion

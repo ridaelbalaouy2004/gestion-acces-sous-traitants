@@ -11,6 +11,7 @@ use App\Models\CompanyToolingDocument;
 use App\Models\CompanyToolingDocumentVersion;
 use App\Models\User;
 use App\Notifications\CompanyToolingWorkflowNotification;
+use App\Services\DocumentApprovalAuthorization;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -257,11 +258,12 @@ class CompanyToolingController extends Controller
         Request $request,
         CompanyTooling $tooling,
         CompanyToolingDocument $document,
+        DocumentApprovalAuthorization $approvalAuthorization,
     ): RedirectResponse {
         [$tooling, $document] = $this->accessibleDocument($request, $tooling, $document);
         $manager = $this->currentManager($request);
 
-        DB::transaction(function () use ($tooling, $document, $manager): void {
+        DB::transaction(function () use ($tooling, $document, $manager, $approvalAuthorization): void {
             $this->lockValidatedCompany($tooling->company_id);
             $lockedTooling = CompanyTooling::query()
                 ->whereKey($tooling->getKey())
@@ -273,11 +275,7 @@ class CompanyToolingController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
             abort_unless($lockedDocument->status === CompanyToolingDocument::STATUS_PENDING, 409);
-            abort_unless(
-                ! $lockedDocument->versions()->where('is_current', true)->where('uploaded_by', $manager->getKey())->exists(),
-                409,
-                'Vous ne pouvez pas valider un document que vous avez vous-même déposé.',
-            );
+            $approvalAuthorization->assertCanApprove($manager, $lockedDocument->versions());
             $fromStatus = $lockedDocument->status;
             $lockedDocument->update([
                 'status' => CompanyToolingDocument::STATUS_VALIDATED,
@@ -307,8 +305,11 @@ class CompanyToolingController extends Controller
             ->with('status', 'Le document a été validé indépendamment de l’outillage et des autres documents.');
     }
 
-    public function approveSelectedDocuments(Request $request, CompanyTooling $tooling): RedirectResponse
-    {
+    public function approveSelectedDocuments(
+        Request $request,
+        CompanyTooling $tooling,
+        DocumentApprovalAuthorization $approvalAuthorization,
+    ): RedirectResponse {
         $tooling = $this->accessibleTooling($request, $tooling);
         $manager = $this->currentManager($request);
         abort_unless($manager->hasPermission('toolings.approve'), 403);
@@ -322,7 +323,7 @@ class CompanyToolingController extends Controller
         ]);
         $documentIds = array_values(array_unique(array_map('intval', $validated['document_ids'])));
 
-        $documents = DB::transaction(function () use ($tooling, $manager, $documentIds) {
+        $documents = DB::transaction(function () use ($tooling, $manager, $documentIds, $approvalAuthorization) {
             $this->lockValidatedCompany($tooling->company_id);
             $lockedTooling = CompanyTooling::query()
                 ->whereKey($tooling->getKey())
@@ -351,11 +352,7 @@ class CompanyToolingController extends Controller
                     409,
                     'La sélection contient un document qui n’est plus en attente.',
                 );
-                abort_unless(
-                    ! $document->versions()->where('is_current', true)->where('uploaded_by', $manager->getKey())->exists(),
-                    409,
-                    'Vous ne pouvez pas valider un document que vous avez vous-même déposé.',
-                );
+                $approvalAuthorization->assertCanApprove($manager, $document->versions());
             }
 
             foreach ($documents as $document) {

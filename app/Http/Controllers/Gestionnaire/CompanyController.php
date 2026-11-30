@@ -10,6 +10,7 @@ use App\Models\CompanyDocument;
 use App\Models\CompanyDocumentVersion;
 use App\Models\User;
 use App\Services\CompanyListImportService;
+use App\Services\DocumentApprovalAuthorization;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -273,25 +274,39 @@ class CompanyController extends Controller
             ->with('status', 'Les informations de l’entreprise ont été rejetées. Le statut de ses documents reste inchangé.');
     }
 
-    public function approveDocument(Request $request, Company $company, CompanyDocument $document): RedirectResponse
-    {
+    public function approveDocument(
+        Request $request,
+        Company $company,
+        CompanyDocument $document,
+        DocumentApprovalAuthorization $approvalAuthorization,
+        ?int $delegatedPrestataireId = null,
+    ): RedirectResponse {
         [$company, $document] = $this->accessibleDocument($request, $company, $document);
         $manager = $this->currentManager($request);
         abort_unless($manager->hasPermission('entreprises.validate'), 403);
 
-        DB::transaction(function () use ($company, $document, $manager): void {
+        DB::transaction(function () use (
+            $company,
+            $document,
+            $manager,
+            $approvalAuthorization,
+            $delegatedPrestataireId,
+        ): void {
             $lockedCompany = Company::query()->whereKey($company->getKey())->lockForUpdate()->firstOrFail();
+            if ($delegatedPrestataireId !== null) {
+                abort_unless(
+                    $manager->isPrimaryManager()
+                        && (int) $lockedCompany->prestataire_id === $delegatedPrestataireId,
+                    404,
+                );
+            }
             $lockedDocument = CompanyDocument::query()
                 ->whereKey($document->getKey())
                 ->where('company_id', $lockedCompany->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
             abort_unless($lockedDocument->status === CompanyDocument::STATUS_PENDING, 409);
-            abort_unless(
-                ! $lockedDocument->versions()->where('is_current', true)->where('uploaded_by', $manager->getKey())->exists(),
-                409,
-                'Vous ne pouvez pas valider un document que vous avez vous-même déposé.',
-            );
+            $approvalAuthorization->assertCanApprove($manager, $lockedDocument->versions());
 
             $fromStatus = $lockedDocument->status;
             $lockedDocument->update([
@@ -311,54 +326,90 @@ class CompanyController extends Controller
             DocumentWorkflowStatus::synchronize($lockedCompany);
         });
 
-        return to_route('gestionnaire.companies.show', $company)
-            ->with('status', 'Le document a été validé indépendamment des autres documents et des informations de l’entreprise.');
+        return $this->companyDocumentActionRedirect(
+            $company,
+            $delegatedPrestataireId,
+            'Le document a été validé indépendamment des autres documents et des informations de l’entreprise.',
+        );
     }
 
-    public function approveSelectedDocuments(Request $request, Company $company): RedirectResponse
-    {
+    public function approveDelegatedDocument(
+        Request $request,
+        User $prestataire,
+        Company $company,
+        CompanyDocument $document,
+        DocumentApprovalAuthorization $approvalAuthorization,
+    ): RedirectResponse {
+        [$prestataire, $company] = $this->accessibleDelegatedCompanyContext($request, $prestataire, $company);
+
+        return $this->approveDocument(
+            $request,
+            $company,
+            $document,
+            $approvalAuthorization,
+            (int) $prestataire->getKey(),
+        );
+    }
+
+    public function approveSelectedDocuments(
+        Request $request,
+        Company $company,
+        DocumentApprovalAuthorization $approvalAuthorization,
+    ): RedirectResponse {
         $company = $this->accessibleCompany($request, $company);
         $manager = $this->currentManager($request);
         abort_unless($manager->hasPermission('entreprises.validate'), 403);
 
-        $count = $this->validateSelectedDocuments($request, $company, $manager);
+        $result = $this->validateSelectedDocuments($request, $company, $manager, $approvalAuthorization);
 
         return to_route('gestionnaire.companies.show', $company)
-            ->with('status', $count.' document'.($count > 1 ? 's validés.' : ' validé.'));
+            ->with('status', $result['validated'].' document'.($result['validated'] > 1 ? 's validés.' : ' validé.'));
     }
 
     public function approveSelectedDelegatedDocuments(
         Request $request,
         User $prestataire,
         Company $company,
+        DocumentApprovalAuthorization $approvalAuthorization,
     ): RedirectResponse {
+        [$prestataire, $company] = $this->accessibleDelegatedCompanyContext($request, $prestataire, $company);
         $manager = $this->currentManager($request);
-        abort_unless($manager->isPrimaryManager(), 403);
-
-        $prestataire = $manager->accessiblePrestataires()
-            ->whereKey($prestataire->getKey())
-            ->firstOrFail();
-        $company = $this->accessibleCompany($request, $company);
-        abort_unless((int) $company->prestataire_id === (int) $prestataire->getKey(), 404);
         abort_unless($manager->hasPermission('entreprises.validate'), 403);
 
-        $count = $this->validateSelectedDocuments(
+        $result = $this->validateSelectedDocuments(
             $request,
             $company,
             $manager,
+            $approvalAuthorization,
             (int) $prestataire->getKey(),
+            true,
         );
 
+        if ($result['validated'] === 0) {
+            $status = 'Aucun document validé : les documents sélectionnés ont déjà été traités ou ne sont plus en attente.';
+        } elseif ($result['ignored'] > 0) {
+            $validatedLabel = $result['validated'].' document'.($result['validated'] === 1 ? ' validé' : 's validés');
+            $ignoredLabel = $result['ignored'].' document'.($result['ignored'] === 1 ? ' ignoré' : 's ignorés');
+            $status = $validatedLabel.'. '.$ignoredLabel.' car '.($result['ignored'] === 1 ? 'il n’était' : 'ils n’étaient').' plus en attente.';
+        } else {
+            $status = $result['validated'].' document'.($result['validated'] === 1 ? ' validé.' : 's validés.');
+        }
+
         return to_route('gestionnaire.delegated.companies.show', [$prestataire, $company])
-            ->with('status', $count.' document'.($count > 1 ? 's validés.' : ' validé.'));
+            ->with('status', $status);
     }
 
+    /**
+     * @return array{validated: int, ignored: int}
+     */
     private function validateSelectedDocuments(
         Request $request,
         Company $company,
         User $manager,
+        DocumentApprovalAuthorization $approvalAuthorization,
         ?int $delegatedPrestataireId = null,
-    ): int {
+        bool $ignoreStaleStatuses = false,
+    ): array {
         $validated = $request->validate([
             'document_ids' => ['required', 'array', 'min:1'],
             'document_ids.*' => ['required', 'integer', 'distinct'],
@@ -369,7 +420,14 @@ class CompanyController extends Controller
 
         $documentIds = array_values(array_unique(array_map('intval', $validated['document_ids'])));
 
-        DB::transaction(function () use ($company, $manager, $documentIds, $delegatedPrestataireId): void {
+        return DB::transaction(function () use (
+            $company,
+            $manager,
+            $approvalAuthorization,
+            $documentIds,
+            $delegatedPrestataireId,
+            $ignoreStaleStatuses,
+        ): array {
             $lockedCompany = Company::query()
                 ->whereKey($company->getKey())
                 ->lockForUpdate()
@@ -392,18 +450,21 @@ class CompanyController extends Controller
                 'Tous les documents sélectionnés doivent appartenir à cette entreprise.',
             );
 
-            foreach ($documents as $document) {
+            $pendingDocuments = $documents->filter(
+                fn (CompanyDocument $document): bool => $document->status === CompanyDocument::STATUS_PENDING,
+            )->values();
+            $ignoredCount = $documents->count() - $pendingDocuments->count();
+
+            if (! $ignoreStaleStatuses) {
                 abort_unless(
-                    $document->status === CompanyDocument::STATUS_PENDING,
+                    $ignoredCount === 0,
                     409,
                     'La sélection contient un document qui n’est plus en attente.',
                 );
-                abort_unless(
-                    $manager->isPrimaryManager()
-                        || ! $document->versions()->where('is_current', true)->where('uploaded_by', $manager->getKey())->exists(),
-                    409,
-                    'Vous ne pouvez pas valider un document que vous avez vous-même déposé.',
-                );
+            }
+
+            foreach ($pendingDocuments as $document) {
+                $approvalAuthorization->assertCanApprove($manager, $document->versions());
                 abort_unless(
                     $manager->hasPermission('entreprises.validate'),
                     403,
@@ -411,7 +472,7 @@ class CompanyController extends Controller
                 );
             }
 
-            foreach ($documents as $document) {
+            foreach ($pendingDocuments as $document) {
                 $fromStatus = $document->status;
                 $document->update([
                     'status' => CompanyDocument::STATUS_VALIDATED,
@@ -430,14 +491,23 @@ class CompanyController extends Controller
                 ]);
             }
 
-            DocumentWorkflowStatus::synchronize($lockedCompany);
-        });
+            if ($pendingDocuments->isNotEmpty()) {
+                DocumentWorkflowStatus::synchronize($lockedCompany);
+            }
 
-        return count($documentIds);
+            return [
+                'validated' => $pendingDocuments->count(),
+                'ignored' => $ignoredCount,
+            ];
+        });
     }
 
-    public function rejectDocument(Request $request, Company $company, CompanyDocument $document): RedirectResponse
-    {
+    public function rejectDocument(
+        Request $request,
+        Company $company,
+        CompanyDocument $document,
+        ?int $delegatedPrestataireId = null,
+    ): RedirectResponse {
         [$company, $document] = $this->accessibleDocument($request, $company, $document);
         $manager = $this->currentManager($request);
         abort_unless($manager->hasPermission('entreprises.reject'), 403);
@@ -449,8 +519,15 @@ class CompanyController extends Controller
             'reason.min' => 'Le motif doit contenir au moins 10 caractères.',
         ]);
 
-        DB::transaction(function () use ($company, $document, $manager, $validated): void {
+        DB::transaction(function () use ($company, $document, $manager, $validated, $delegatedPrestataireId): void {
             $lockedCompany = Company::query()->whereKey($company->getKey())->lockForUpdate()->firstOrFail();
+            if ($delegatedPrestataireId !== null) {
+                abort_unless(
+                    $manager->isPrimaryManager()
+                        && (int) $lockedCompany->prestataire_id === $delegatedPrestataireId,
+                    404,
+                );
+            }
             $lockedDocument = CompanyDocument::query()
                 ->whereKey($document->getKey())
                 ->where('company_id', $lockedCompany->getKey())
@@ -480,8 +557,18 @@ class CompanyController extends Controller
             DocumentWorkflowStatus::synchronize($lockedCompany);
         });
 
-        return to_route('gestionnaire.companies.show', $company)
-            ->with('status', 'Le document a été rejeté.');
+        return $this->companyDocumentActionRedirect($company, $delegatedPrestataireId, 'Le document a été rejeté.');
+    }
+
+    public function rejectDelegatedDocument(
+        Request $request,
+        User $prestataire,
+        Company $company,
+        CompanyDocument $document,
+    ): RedirectResponse {
+        [$prestataire, $company] = $this->accessibleDelegatedCompanyContext($request, $prestataire, $company);
+
+        return $this->rejectDocument($request, $company, $document, (int) $prestataire->getKey());
     }
 
     public function downloadDocument(Request $request, Company $company, CompanyDocument $document): StreamedResponse
@@ -528,6 +615,40 @@ class CompanyController extends Controller
         abort_unless($user instanceof User && $user->roles()->where('name', 'gestionnaire')->exists(), 403);
 
         return $user;
+    }
+
+    /**
+     * @return array{User, Company}
+     */
+    private function accessibleDelegatedCompanyContext(
+        Request $request,
+        User $prestataire,
+        Company $company,
+    ): array {
+        $manager = $this->currentManager($request);
+        abort_unless($manager->isPrimaryManager(), 403);
+
+        $prestataire = $manager->accessiblePrestataires()
+            ->whereKey($prestataire->getKey())
+            ->firstOrFail();
+        $company = $this->accessibleCompany($request, $company);
+        abort_unless((int) $company->prestataire_id === (int) $prestataire->getKey(), 404);
+
+        return [$prestataire, $company];
+    }
+
+    private function companyDocumentActionRedirect(
+        Company $company,
+        ?int $prestataireId,
+        string $message,
+    ): RedirectResponse {
+        if ($prestataireId !== null) {
+            return to_route('gestionnaire.delegated.companies.show', [$prestataireId, $company])
+                ->with('status', $message);
+        }
+
+        return to_route('gestionnaire.companies.show', $company)
+            ->with('status', $message);
     }
 
     private function accessibleCompany(Request $request, Company $company): Company

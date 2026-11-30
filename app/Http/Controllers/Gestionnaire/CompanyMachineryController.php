@@ -11,6 +11,7 @@ use App\Models\CompanyMachineryDocument;
 use App\Models\CompanyMachineryDocumentVersion;
 use App\Models\User;
 use App\Notifications\CompanyMachineryWorkflowNotification;
+use App\Services\DocumentApprovalAuthorization;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -253,11 +254,12 @@ class CompanyMachineryController extends Controller
         Request $request,
         CompanyMachinery $machinery,
         CompanyMachineryDocument $document,
+        DocumentApprovalAuthorization $approvalAuthorization,
     ): RedirectResponse {
         [$machinery, $document] = $this->accessibleDocument($request, $machinery, $document);
         $manager = $this->currentManager($request);
 
-        DB::transaction(function () use ($machinery, $document, $manager): void {
+        DB::transaction(function () use ($machinery, $document, $manager, $approvalAuthorization): void {
             $this->lockValidatedCompany($machinery->company_id);
             $lockedMachinery = CompanyMachinery::query()
                 ->whereKey($machinery->getKey())
@@ -269,11 +271,7 @@ class CompanyMachineryController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
             abort_unless($lockedDocument->status === CompanyMachineryDocument::STATUS_PENDING, 409);
-            abort_unless(
-                ! $lockedDocument->versions()->where('is_current', true)->where('uploaded_by', $manager->getKey())->exists(),
-                409,
-                'Vous ne pouvez pas valider un document que vous avez vous-même déposé.',
-            );
+            $approvalAuthorization->assertCanApprove($manager, $lockedDocument->versions());
             $fromStatus = $lockedDocument->status;
             $lockedDocument->update([
                 'status' => CompanyMachineryDocument::STATUS_VALIDATED,
@@ -303,8 +301,11 @@ class CompanyMachineryController extends Controller
             ->with('status', 'Le document a été validé indépendamment de l’engin et des autres documents.');
     }
 
-    public function approveSelectedDocuments(Request $request, CompanyMachinery $machinery): RedirectResponse
-    {
+    public function approveSelectedDocuments(
+        Request $request,
+        CompanyMachinery $machinery,
+        DocumentApprovalAuthorization $approvalAuthorization,
+    ): RedirectResponse {
         $machinery = $this->accessibleMachinery($request, $machinery);
         $manager = $this->currentManager($request);
         abort_unless($manager->hasPermission('machinery.approve'), 403);
@@ -318,7 +319,7 @@ class CompanyMachineryController extends Controller
         ]);
         $documentIds = array_values(array_unique(array_map('intval', $validated['document_ids'])));
 
-        $documents = DB::transaction(function () use ($machinery, $manager, $documentIds) {
+        $documents = DB::transaction(function () use ($machinery, $manager, $documentIds, $approvalAuthorization) {
             $this->lockValidatedCompany($machinery->company_id);
             $lockedMachinery = CompanyMachinery::query()
                 ->whereKey($machinery->getKey())
@@ -347,11 +348,7 @@ class CompanyMachineryController extends Controller
                     409,
                     'La sélection contient un document qui n’est plus en attente.',
                 );
-                abort_unless(
-                    ! $document->versions()->where('is_current', true)->where('uploaded_by', $manager->getKey())->exists(),
-                    409,
-                    'Vous ne pouvez pas valider un document que vous avez vous-même déposé.',
-                );
+                $approvalAuthorization->assertCanApprove($manager, $document->versions());
             }
 
             foreach ($documents as $document) {

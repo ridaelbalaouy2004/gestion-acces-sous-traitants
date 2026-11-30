@@ -14,6 +14,9 @@ use App\Models\ManagerSettings;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
+use App\Notifications\CompanyEmployeeWorkflowNotification;
+use App\Notifications\CompanyMachineryWorkflowNotification;
+use App\Notifications\CompanyToolingWorkflowNotification;
 use Database\Seeders\PermissionSeeder;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -698,7 +701,7 @@ class DelegatedDossierManagementTest extends TestCase
         }
     }
 
-    public function test_primary_manager_can_validate_a_self_uploaded_document_from_the_classic_company_page(): void
+    public function test_primary_manager_can_validate_a_self_uploaded_company_document_from_the_standard_workspace(): void
     {
         Storage::fake('documents_private');
         $manager = $this->primaryManager();
@@ -729,14 +732,13 @@ class DelegatedDossierManagementTest extends TestCase
             ->assertSee(route('gestionnaire.companies.documents.preview', [$company, $document]), false)
             ->assertSee(route('gestionnaire.companies.documents.download', [$company, $document]), false)
             ->assertSee('Téléverser / remplacer')
+            ->assertSee(route('gestionnaire.delegated.companies.documents.approve', [$prestataire, $company, $document]), false)
             ->assertSee(route('gestionnaire.delegated.companies.documents.approve-selected', [$prestataire, $company]), false)
             ->assertSee('document_ids[]');
 
         $this->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
-            ->assertStatus(409);
-        $this->post(route('gestionnaire.companies.documents.approve-selected', $company), [
-            'document_ids' => [$document->getKey()],
-        ])->assertRedirect(route('gestionnaire.companies.show', $company));
+            ->assertRedirect(route('gestionnaire.companies.show', $company))
+            ->assertSessionHas('status', 'Le document a été validé indépendamment des autres documents et des informations de l’entreprise.');
 
         $document->refresh();
         $this->assertSame(CompanyDocument::STATUS_VALIDATED, $document->status);
@@ -750,9 +752,12 @@ class DelegatedDossierManagementTest extends TestCase
             'action' => 'document_validated',
             'to_status' => CompanyDocument::STATUS_VALIDATED,
         ]);
+
+        $this->post(route('gestionnaire.delegated.companies.documents.approve', [$prestataire, $company, $document]))
+            ->assertConflict();
     }
 
-    public function test_primary_manager_can_bulk_validate_self_uploaded_documents_from_the_classic_company_page(): void
+    public function test_primary_manager_can_bulk_validate_self_uploaded_company_documents_from_the_standard_workspace(): void
     {
         Storage::fake('documents_private');
         $manager = $this->primaryManager();
@@ -780,6 +785,14 @@ class DelegatedDossierManagementTest extends TestCase
         ])->assertRedirect(route('gestionnaire.companies.show', $company))
             ->assertSessionHas('status', '2 documents validés.');
 
+        $this->post(route('gestionnaire.delegated.companies.documents.approve-selected', [$prestataire, $company]), [
+            'document_ids' => $documents->modelKeys(),
+        ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]))
+            ->assertSessionHas(
+                'status',
+                'Aucun document validé : les documents sélectionnés ont déjà été traités ou ne sont plus en attente.',
+            );
+
         foreach ($documents as $document) {
             $document->refresh();
             $this->assertSame(CompanyDocument::STATUS_VALIDATED, $document->status);
@@ -794,6 +807,293 @@ class DelegatedDossierManagementTest extends TestCase
                 'to_status' => CompanyDocument::STATUS_VALIDATED,
             ]);
         }
+    }
+
+    public function test_primary_manager_can_reject_a_self_uploaded_company_document_in_the_standard_workspace(): void
+    {
+        Storage::fake('documents_private');
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise rejet document délégué');
+        $document = $company->documents()->firstOrFail();
+        $reason = 'Le document est incomplet et doit être remplacé.';
+        $returnUrl = route('gestionnaire.companies.show', $company);
+        $delegatedReturnUrl = route('gestionnaire.delegated.companies.show', [$prestataire, $company]);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.companies.documents.store', [
+                $prestataire,
+                $company,
+                $document->type,
+            ]), [
+                'document' => UploadedFile::fake()->create('document-rejet.pdf', 50, 'application/pdf'),
+            ])->assertRedirect($delegatedReturnUrl);
+
+        $this->post(route('gestionnaire.companies.documents.reject', [$company, $document]), [
+            'reason' => $reason,
+        ])
+            ->assertRedirect($returnUrl)
+            ->assertSessionHas('status', 'Le document a été rejeté.');
+
+        $document->refresh();
+        $this->assertSame(CompanyDocument::STATUS_REJECTED, $document->status);
+        $this->assertSame($reason, $document->rejection_reason);
+        $this->assertSame($manager->getKey(), $document->validated_by);
+        $this->assertNotNull($document->validated_at);
+        $this->assertSame($manager->getKey(), $document->versions()->sole()->uploaded_by);
+        $this->assertDatabaseHas('company_review_histories', [
+            'company_id' => $company->getKey(),
+            'company_document_id' => $document->getKey(),
+            'user_id' => $manager->getKey(),
+            'action' => 'document_rejected',
+            'reason' => $reason,
+        ]);
+    }
+
+    public function test_primary_manager_can_reject_self_uploaded_documents_in_all_standard_resource_workflows(): void
+    {
+        Notification::fake();
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise rejets ressources');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+
+        $companyDocument = $company->documents()->firstOrFail();
+        $companyDocument->update(['status' => CompanyDocument::STATUS_PENDING]);
+
+        $employee = $company->employees()->create([
+            'first_name' => 'Nadia',
+            'last_name' => 'Rejet',
+            'status' => CompanyEmployee::STATUS_PENDING,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $employeeDocument = $employee->documents()
+            ->where('type', CompanyEmployeeDocument::TYPE_CIN)
+            ->firstOrFail();
+        $employeeDocument->update(['status' => CompanyEmployeeDocument::STATUS_PENDING]);
+
+        $machinery = $company->machinery()->create([
+            'designation' => 'Camion rejet',
+            'category' => 'Transport',
+            'status' => CompanyMachinery::STATUS_PENDING,
+        ]);
+        $machineryDocument = $machinery->documents()->create([
+            'type' => CompanyMachineryDocument::TYPE_INSURANCE,
+            'label' => CompanyMachineryDocument::labelForType(CompanyMachineryDocument::TYPE_INSURANCE),
+            'status' => CompanyMachineryDocument::STATUS_PENDING,
+        ]);
+
+        $tooling = $company->toolings()->create([
+            'designation' => 'Outil rejet',
+            'category' => 'Mesure',
+            'quantity' => 1,
+            'status' => CompanyTooling::STATUS_PENDING,
+        ]);
+        $toolingDocument = $tooling->documents()->create([
+            'type' => CompanyToolingDocument::TYPE_TECHNICAL_SHEET,
+            'label' => CompanyToolingDocument::labelForType(CompanyToolingDocument::TYPE_TECHNICAL_SHEET),
+            'status' => CompanyToolingDocument::STATUS_PENDING,
+        ]);
+
+        $rejectionRequests = [
+            [
+                'document' => $employeeDocument,
+                'route' => route('gestionnaire.employees.documents.reject', [$employee, $employeeDocument]),
+                'reason' => 'Le document de l’employé est illisible.',
+                'history_table' => 'company_employee_histories',
+                'owner_column' => 'company_employee_id',
+                'document_column' => 'company_employee_document_id',
+                'owner_id' => $employee->getKey(),
+            ],
+            [
+                'document' => $machineryDocument,
+                'route' => route('gestionnaire.machinery.documents.reject', [$machinery, $machineryDocument]),
+                'reason' => 'Le document de l’engin est illisible.',
+                'history_table' => 'company_machinery_histories',
+                'owner_column' => 'company_machinery_id',
+                'document_column' => 'company_machinery_document_id',
+                'owner_id' => $machinery->getKey(),
+            ],
+            [
+                'document' => $toolingDocument,
+                'route' => route('gestionnaire.toolings.documents.reject', [$tooling, $toolingDocument]),
+                'reason' => 'Le document de l’outillage est illisible.',
+                'history_table' => 'company_tooling_histories',
+                'owner_column' => 'company_tooling_id',
+                'document_column' => 'company_tooling_document_id',
+                'owner_id' => $tooling->getKey(),
+            ],
+            [
+                'document' => $companyDocument,
+                'route' => route('gestionnaire.companies.documents.reject', [$company, $companyDocument]),
+                'reason' => 'Le document entreprise est illisible.',
+                'history_table' => 'company_review_histories',
+                'owner_column' => 'company_id',
+                'document_column' => 'company_document_id',
+                'owner_id' => $company->getKey(),
+            ],
+        ];
+
+        foreach ($rejectionRequests as $index => $rejectionRequest) {
+            $document = $rejectionRequest['document'];
+            $path = 'documents/'.$index.'.pdf';
+            $document->update([
+                'file_name' => 'document-'.$index.'.pdf',
+                'file_path' => $path,
+            ]);
+            $document->versions()->create([
+                'version' => 1,
+                'file_name' => 'document-'.$index.'.pdf',
+                'file_path' => $path,
+                'mime_type' => 'application/pdf',
+                'uploaded_at' => now(),
+                'uploaded_by' => $manager->getKey(),
+                'is_current' => true,
+            ]);
+        }
+
+        $this->actingAs($manager);
+
+        foreach ($rejectionRequests as $rejectionRequest) {
+            $this->post($rejectionRequest['route'], ['reason' => $rejectionRequest['reason']])
+                ->assertRedirect();
+
+            $document = $rejectionRequest['document']->fresh();
+            $this->assertSame(CompanyDocument::STATUS_REJECTED, $document->status);
+            $this->assertSame($rejectionRequest['reason'], $document->rejection_reason);
+            $this->assertSame($manager->getKey(), $document->validated_by);
+            $this->assertNotNull($document->validated_at);
+            $this->assertSame($manager->getKey(), $document->versions()->where('is_current', true)->sole()->uploaded_by);
+            $this->assertDatabaseHas($rejectionRequest['history_table'], [
+                $rejectionRequest['owner_column'] => $rejectionRequest['owner_id'],
+                $rejectionRequest['document_column'] => $document->getKey(),
+                'user_id' => $manager->getKey(),
+                'action' => 'document_rejected',
+                'reason' => $rejectionRequest['reason'],
+            ]);
+        }
+
+        Notification::assertSentTo($prestataire, CompanyEmployeeWorkflowNotification::class);
+        Notification::assertSentTo($prestataire, CompanyMachineryWorkflowNotification::class);
+        Notification::assertSentTo($prestataire, CompanyToolingWorkflowNotification::class);
+    }
+
+    public function test_non_primary_manager_and_other_roles_cannot_bypass_self_validation_protection(): void
+    {
+        $manager = $this->userWithRole('gestionnaire');
+        $manager->permissions()->attach(
+            Permission::query()->whereIn('name', [
+                'entreprises.view',
+                'entreprises.validate',
+                'employees.view',
+                'employees.validate',
+                'machinery.view',
+                'machinery.approve',
+                'toolings.view',
+                'toolings.approve',
+            ])->get(),
+        );
+        $prestataire = $this->userWithRole('prestataire');
+        $manager->assignedPrestataires()->attach($prestataire, ['assigned_by' => $manager->getKey()]);
+        $company = $this->company($prestataire, 'Entreprise auto-validation secondaire');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+
+        $companyDocument = $company->documents()->firstOrFail();
+        $companyDocument->update(['status' => CompanyDocument::STATUS_PENDING]);
+
+        $employee = $company->employees()->create([
+            'first_name' => 'Nadia',
+            'last_name' => 'Secondaire',
+            'status' => CompanyEmployee::STATUS_PENDING,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $employeeDocument = $employee->documents()
+            ->where('type', CompanyEmployeeDocument::TYPE_CIN)
+            ->firstOrFail();
+        $employeeDocument->update(['status' => CompanyEmployeeDocument::STATUS_PENDING]);
+
+        $machinery = $company->machinery()->create([
+            'designation' => 'Camion secondaire',
+            'category' => 'Transport',
+            'status' => CompanyMachinery::STATUS_PENDING,
+        ]);
+        $machineryDocument = $machinery->documents()->create([
+            'type' => CompanyMachineryDocument::TYPE_INSURANCE,
+            'label' => CompanyMachineryDocument::labelForType(CompanyMachineryDocument::TYPE_INSURANCE),
+            'status' => CompanyMachineryDocument::STATUS_PENDING,
+        ]);
+
+        $tooling = $company->toolings()->create([
+            'designation' => 'Outil secondaire',
+            'category' => 'Mesure',
+            'quantity' => 1,
+            'status' => CompanyTooling::STATUS_PENDING,
+        ]);
+        $toolingDocument = $tooling->documents()->create([
+            'type' => CompanyToolingDocument::TYPE_TECHNICAL_SHEET,
+            'label' => CompanyToolingDocument::labelForType(CompanyToolingDocument::TYPE_TECHNICAL_SHEET),
+            'status' => CompanyToolingDocument::STATUS_PENDING,
+        ]);
+
+        $approvalRequests = [
+            [
+                'document' => $companyDocument,
+                'single_route' => route('gestionnaire.companies.documents.approve', [$company, $companyDocument]),
+                'bulk_route' => route('gestionnaire.companies.documents.approve-selected', $company),
+            ],
+            [
+                'document' => $employeeDocument,
+                'single_route' => route('gestionnaire.employees.documents.approve', [$employee, $employeeDocument]),
+                'bulk_route' => route('gestionnaire.employees.documents.approve-selected', $employee),
+            ],
+            [
+                'document' => $machineryDocument,
+                'single_route' => route('gestionnaire.machinery.documents.approve', [$machinery, $machineryDocument]),
+                'bulk_route' => route('gestionnaire.machinery.documents.approve-selected', $machinery),
+            ],
+            [
+                'document' => $toolingDocument,
+                'single_route' => route('gestionnaire.toolings.documents.approve', [$tooling, $toolingDocument]),
+                'bulk_route' => route('gestionnaire.toolings.documents.approve-selected', $tooling),
+            ],
+        ];
+
+        foreach ($approvalRequests as $index => $approvalRequest) {
+            $document = $approvalRequest['document'];
+            $path = 'secondary-documents/'.$index.'.pdf';
+            $document->update(['file_name' => 'secondary-'.$index.'.pdf', 'file_path' => $path]);
+            $document->versions()->create([
+                'version' => 1,
+                'file_name' => 'secondary-'.$index.'.pdf',
+                'file_path' => $path,
+                'mime_type' => 'application/pdf',
+                'uploaded_at' => now(),
+                'uploaded_by' => $manager->getKey(),
+                'is_current' => true,
+            ]);
+        }
+
+        $this->actingAs($manager);
+
+        foreach ($approvalRequests as $approvalRequest) {
+            $this->post($approvalRequest['single_route'])->assertConflict();
+            $this->post($approvalRequest['bulk_route'], [
+                'document_ids' => [$approvalRequest['document']->getKey()],
+            ])->assertConflict();
+            $this->assertSame(
+                CompanyDocument::STATUS_PENDING,
+                $approvalRequest['document']->fresh()->status,
+            );
+        }
+
+        $this->actingAs($prestataire)
+            ->post($approvalRequests[0]['single_route'])
+            ->assertForbidden();
+
+        $safetyManager = $this->userWithRole('responsable_securite');
+        $this->actingAs($safetyManager)
+            ->post($approvalRequests[0]['single_route'])
+            ->assertForbidden();
     }
 
     public function test_classic_bulk_validation_rejects_documents_from_another_company_without_partial_changes(): void
@@ -942,7 +1242,8 @@ class DelegatedDossierManagementTest extends TestCase
 
         $this->post(route('gestionnaire.delegated.companies.documents.approve-selected', [$prestataire, $company]), [
             'document_ids' => $documents->modelKeys(),
-        ])->assertStatus(409);
+        ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]))
+            ->assertSessionHas('status', 'Aucun document validé : les documents sélectionnés ont déjà été traités ou ne sont plus en attente.');
 
         foreach ($documents as $document) {
             $this->assertSame(1, $document->reviewHistory()->where('action', 'document_validated')->count());
@@ -1005,7 +1306,7 @@ class DelegatedDossierManagementTest extends TestCase
         }
     }
 
-    public function test_delegated_bulk_validation_leaves_all_documents_unchanged_when_selection_contains_a_validated_document(): void
+    public function test_delegated_bulk_validation_approves_pending_and_ignores_already_validated_documents(): void
     {
         Storage::fake('documents_private');
         $manager = $this->primaryManager();
@@ -1039,17 +1340,18 @@ class DelegatedDossierManagementTest extends TestCase
 
         $this->post(route('gestionnaire.delegated.companies.documents.approve-selected', [$prestataire, $company]), [
             'document_ids' => $documents->modelKeys(),
-        ])->assertStatus(409);
+        ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]))
+            ->assertSessionHas('status', '1 document validé. 1 document ignoré car il n’était plus en attente.');
 
         $pendingDocument->refresh();
         $alreadyValidated->refresh();
-        $this->assertSame(CompanyDocument::STATUS_PENDING, $pendingDocument->status);
-        $this->assertNull($pendingDocument->validated_by);
-        $this->assertNull($pendingDocument->validated_at);
+        $this->assertSame(CompanyDocument::STATUS_VALIDATED, $pendingDocument->status);
+        $this->assertSame($manager->getKey(), $pendingDocument->validated_by);
+        $this->assertNotNull($pendingDocument->validated_at);
         $this->assertSame(CompanyDocument::STATUS_VALIDATED, $alreadyValidated->status);
         $this->assertSame($prestataire->getKey(), $alreadyValidated->validated_by);
         $this->assertSame($validatedAt->toDateTimeString(), $alreadyValidated->validated_at->toDateTimeString());
-        $this->assertDatabaseMissing('company_review_histories', [
+        $this->assertDatabaseHas('company_review_histories', [
             'company_id' => $company->getKey(),
             'company_document_id' => $pendingDocument->getKey(),
             'action' => 'document_validated',
@@ -1058,6 +1360,469 @@ class DelegatedDossierManagementTest extends TestCase
             'company_id' => $company->getKey(),
             'company_document_id' => $alreadyValidated->getKey(),
             'action' => 'document_validated',
+        ]);
+    }
+
+    public function test_delegated_bulk_validation_approves_pending_and_ignores_rejected_documents(): void
+    {
+        Storage::fake('documents_private');
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise sélection avec document rejeté');
+        $documents = $company->documents()->whereIn('type', [
+            CompanyDocument::TYPE_ASSURANCE_AT,
+            CompanyDocument::TYPE_ASSURANCE_RC,
+        ])->get();
+
+        $this->actingAs($manager);
+
+        foreach ($documents as $document) {
+            $this->post(route('gestionnaire.delegated.companies.documents.store', [
+                $prestataire,
+                $company,
+                $document->type,
+            ]), [
+                'document' => UploadedFile::fake()->create($document->type.'.pdf', 50, 'application/pdf'),
+            ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
+        }
+
+        $rejectedDocument = $documents->last();
+        $rejectedDocument->update([
+            'status' => CompanyDocument::STATUS_REJECTED,
+            'rejection_reason' => 'Document incomplet.',
+        ]);
+        $pendingDocument = $documents->first();
+
+        $this->post(route('gestionnaire.delegated.companies.documents.approve-selected', [$prestataire, $company]), [
+            'document_ids' => $documents->modelKeys(),
+        ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]))
+            ->assertSessionHas('status', '1 document validé. 1 document ignoré car il n’était plus en attente.');
+
+        $this->assertSame(CompanyDocument::STATUS_VALIDATED, $pendingDocument->fresh()->status);
+        $this->assertSame(CompanyDocument::STATUS_REJECTED, $rejectedDocument->fresh()->status);
+        $this->assertSame('Document incomplet.', $rejectedDocument->fresh()->rejection_reason);
+        $this->assertDatabaseHas('company_review_histories', [
+            'company_id' => $company->getKey(),
+            'company_document_id' => $pendingDocument->getKey(),
+            'action' => 'document_validated',
+        ]);
+        $this->assertDatabaseMissing('company_review_histories', [
+            'company_id' => $company->getKey(),
+            'company_document_id' => $rejectedDocument->getKey(),
+            'action' => 'document_validated',
+        ]);
+    }
+
+    public function test_delegated_bulk_validation_reports_when_no_selected_document_is_pending(): void
+    {
+        Storage::fake('documents_private');
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise sélection déjà traitée');
+        $documents = $company->documents()->whereIn('type', [
+            CompanyDocument::TYPE_ASSURANCE_AT,
+            CompanyDocument::TYPE_ASSURANCE_RC,
+        ])->get();
+
+        foreach ($documents as $index => $document) {
+            $document->update([
+                'status' => $index === 0 ? CompanyDocument::STATUS_VALIDATED : CompanyDocument::STATUS_REJECTED,
+                'validated_by' => $index === 0 ? $prestataire->getKey() : null,
+                'validated_at' => $index === 0 ? now()->subDay() : null,
+                'rejection_reason' => $index === 1 ? 'Document incomplet.' : null,
+            ]);
+        }
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.companies.documents.approve-selected', [$prestataire, $company]), [
+                'document_ids' => $documents->modelKeys(),
+            ])
+            ->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]))
+            ->assertSessionHas('status', 'Aucun document validé : les documents sélectionnés ont déjà été traités ou ne sont plus en attente.');
+
+        $this->assertSame(CompanyDocument::STATUS_VALIDATED, $documents[0]->fresh()->status);
+        $this->assertSame($prestataire->getKey(), $documents[0]->fresh()->validated_by);
+        $this->assertSame(CompanyDocument::STATUS_REJECTED, $documents[1]->fresh()->status);
+        $this->assertSame('Document incomplet.', $documents[1]->fresh()->rejection_reason);
+        foreach ($documents as $document) {
+            $this->assertDatabaseMissing('company_review_histories', [
+                'company_id' => $company->getKey(),
+                'company_document_id' => $document->getKey(),
+                'action' => 'document_validated',
+            ]);
+        }
+    }
+
+    public function test_delegated_bulk_validation_rejects_documents_from_another_company(): void
+    {
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $otherPrestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise sélectionnée');
+        $otherCompany = $this->company($otherPrestataire, 'Entreprise étrangère');
+        $selectedDocument = $company->documents()->firstOrFail();
+        $foreignDocument = $otherCompany->documents()->firstOrFail();
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.companies.documents.approve-selected', [$prestataire, $company]), [
+                'document_ids' => [$selectedDocument->getKey(), $foreignDocument->getKey()],
+            ])
+            ->assertUnprocessable();
+
+        $this->assertSame($selectedDocument->status, $selectedDocument->fresh()->status);
+        $this->assertSame($foreignDocument->status, $foreignDocument->fresh()->status);
+        $this->assertDatabaseMissing('company_review_histories', [
+            'company_document_id' => $selectedDocument->getKey(),
+            'action' => 'document_validated',
+        ]);
+    }
+
+    public function test_delegated_employee_documents_show_validation_actions_only_while_pending(): void
+    {
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise documents employé délégué');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+        $employee = $company->employees()->create([
+            'first_name' => 'It',
+            'last_name' => 'Employé',
+            'status' => CompanyEmployee::STATUS_PENDING,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $pendingDocument = $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_CIN)->firstOrFail();
+        $pendingDocument->update(['status' => CompanyEmployeeDocument::STATUS_PENDING]);
+        $validatedDocument = $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_CNSS)->firstOrFail();
+        $validatedDocument->update(['status' => CompanyEmployeeDocument::STATUS_VALIDATED]);
+        $pendingApproveUrl = route('gestionnaire.delegated.employees.documents.approve', [
+            $prestataire,
+            $employee,
+            $pendingDocument,
+        ]);
+        $pendingRejectUrl = route('gestionnaire.delegated.employees.documents.reject', [
+            $prestataire,
+            $employee,
+            $pendingDocument,
+        ]);
+
+        $this->actingAs($manager)
+            ->get(route('gestionnaire.delegated.companies.show', [$prestataire, $company]))
+            ->assertOk()
+            ->assertSee('Valider ce document')
+            ->assertSee('Rejeter ce document')
+            ->assertSee($pendingApproveUrl, false)
+            ->assertSee($pendingRejectUrl, false)
+            ->assertSee(route('gestionnaire.delegated.employees.documents.approve-selected', [$prestataire, $employee]), false)
+            ->assertSee('form="delegated-employee-document-form-'.$employee->getKey().'"', false)
+            ->assertSee(route('gestionnaire.delegated.employees.documents.store', [
+                $prestataire,
+                $employee,
+                $pendingDocument->type,
+            ]), false)
+            ->assertDontSee(route('gestionnaire.delegated.employees.documents.approve', [
+                $prestataire,
+                $employee,
+                $validatedDocument,
+            ]), false);
+    }
+
+    public function test_primary_manager_can_validate_delegated_employee_document_and_cannot_validate_it_twice(): void
+    {
+        Storage::fake('documents_private');
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise validation document employé délégué');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+        $employee = $company->employees()->create([
+            'first_name' => 'It',
+            'last_name' => 'Validation',
+            'status' => CompanyEmployee::STATUS_PENDING,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $document = $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_CIN)->firstOrFail();
+        $document->update(['status' => CompanyEmployeeDocument::STATUS_PENDING]);
+        $actionUrl = route('gestionnaire.employees.documents.approve', [$employee, $document]);
+        $delegatedActionUrl = route('gestionnaire.delegated.employees.documents.approve', [
+            $prestataire,
+            $employee,
+            $document,
+        ]);
+        $returnUrl = route('gestionnaire.delegated.companies.show', [$prestataire, $company]);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.employees.documents.store', [
+                $prestataire,
+                $employee,
+                $document->type,
+            ]), [
+                'document' => UploadedFile::fake()->create('cin.pdf', 50, 'application/pdf'),
+            ])
+            ->assertRedirect($returnUrl);
+
+        $version = $document->fresh()->versions()->sole();
+        $this->assertSame($manager->getKey(), $version->uploaded_by);
+
+        $this->post($actionUrl)
+            ->assertRedirect(route('gestionnaire.employees.show', $employee))
+            ->assertSessionHas('status', 'Le document a été validé indépendamment de l’employé et des autres documents.');
+
+        $this->assertSame(CompanyEmployeeDocument::STATUS_VALIDATED, $document->fresh()->status);
+        $this->assertSame($manager->getKey(), $document->fresh()->validated_by);
+        $this->assertNotNull($document->fresh()->validated_at);
+        $this->assertSame($manager->getKey(), $document->fresh()->versions()->sole()->uploaded_by);
+        $this->assertDatabaseHas('company_employee_histories', [
+            'company_employee_id' => $employee->getKey(),
+            'company_employee_document_id' => $document->getKey(),
+            'user_id' => $manager->getKey(),
+            'action' => 'document_validated',
+            'to_status' => CompanyEmployeeDocument::STATUS_VALIDATED,
+        ]);
+
+        $this->post($delegatedActionUrl)
+            ->assertConflict();
+        $this->assertSame(
+            1,
+            $employee->history()
+                ->where('company_employee_document_id', $document->getKey())
+                ->where('action', 'document_validated')
+                ->count(),
+        );
+    }
+
+    public function test_primary_manager_can_replace_and_validate_an_employee_document_in_the_delegated_workspace(): void
+    {
+        Storage::fake('documents_private');
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise remplacement CIN délégué');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+        $employee = $company->employees()->create([
+            'first_name' => 'It',
+            'last_name' => 'Remplacement',
+            'status' => CompanyEmployee::STATUS_PENDING,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $document = $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_CIN)->firstOrFail();
+        $document->update(['status' => CompanyEmployeeDocument::STATUS_PENDING]);
+        $uploadUrl = route('gestionnaire.delegated.employees.documents.store', [
+            $prestataire,
+            $employee,
+            $document->type,
+        ]);
+        $returnUrl = route('gestionnaire.delegated.companies.show', [$prestataire, $company]);
+
+        $this->actingAs($manager)
+            ->post($uploadUrl, [
+                'document' => UploadedFile::fake()->create('cin-initial.pdf', 50, 'application/pdf'),
+            ])
+            ->assertRedirect($returnUrl);
+        $this->post($uploadUrl, [
+            'document' => UploadedFile::fake()->create('cin-remplace.pdf', 50, 'application/pdf'),
+        ])->assertRedirect($returnUrl);
+
+        $versions = $document->fresh()->versions()->orderBy('version')->get();
+        $this->assertCount(2, $versions);
+        $this->assertSame($manager->getKey(), $versions[0]->uploaded_by);
+        $this->assertSame($manager->getKey(), $versions[1]->uploaded_by);
+        $this->assertFalse($versions[0]->is_current);
+        $this->assertTrue($versions[1]->is_current);
+
+        $this->post(route('gestionnaire.employees.documents.approve', [$employee, $document]))
+            ->assertRedirect(route('gestionnaire.employees.show', $employee));
+
+        $document->refresh();
+        $this->assertSame(CompanyEmployeeDocument::STATUS_VALIDATED, $document->status);
+        $this->assertSame($manager->getKey(), $document->validated_by);
+        $this->assertNotNull($document->validated_at);
+        $this->assertSame($manager->getKey(), $document->versions()->where('is_current', true)->sole()->uploaded_by);
+    }
+
+    public function test_primary_manager_can_reject_a_self_uploaded_employee_document_in_the_standard_workspace(): void
+    {
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        Storage::fake('documents_private');
+        $company = $this->company($prestataire, 'Entreprise rejet document employé');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+        $employee = $company->employees()->create([
+            'first_name' => 'It',
+            'last_name' => 'Rejet',
+            'status' => CompanyEmployee::STATUS_PENDING,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $document = $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_CIN)->firstOrFail();
+        $document->update(['status' => CompanyEmployeeDocument::STATUS_PENDING]);
+        $reason = 'Le document CIN est illisible.';
+        $returnUrl = route('gestionnaire.employees.show', $employee);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.employees.documents.store', [
+                $prestataire,
+                $employee,
+                $document->type,
+            ]), [
+                'document' => UploadedFile::fake()->create('cin-rejet.pdf', 50, 'application/pdf'),
+            ])
+            ->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
+
+        $this->post(route('gestionnaire.employees.documents.reject', [$employee, $document]), ['reason' => $reason])
+            ->assertRedirect($returnUrl)
+            ->assertSessionHas('status', 'Le document a été rejeté et le statut global de l’employé a été actualisé.');
+
+        $this->assertSame(CompanyEmployeeDocument::STATUS_REJECTED, $document->fresh()->status);
+        $this->assertSame($reason, $document->fresh()->rejection_reason);
+        $this->assertDatabaseHas('company_employee_histories', [
+            'company_employee_id' => $employee->getKey(),
+            'company_employee_document_id' => $document->getKey(),
+            'user_id' => $manager->getKey(),
+            'action' => 'document_rejected',
+            'to_status' => CompanyEmployeeDocument::STATUS_REJECTED,
+            'reason' => $reason,
+        ]);
+
+        $this->post(route('gestionnaire.delegated.employees.documents.approve', [$prestataire, $employee, $document]))
+            ->assertConflict();
+        $this->assertSame(CompanyEmployeeDocument::STATUS_REJECTED, $document->fresh()->status);
+        $this->assertSame($reason, $document->fresh()->rejection_reason);
+    }
+
+    public function test_primary_manager_can_bulk_validate_self_uploaded_employee_documents_from_the_standard_workspace(): void
+    {
+        Storage::fake('documents_private');
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise validation groupée employé délégué');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+        $employee = $company->employees()->create([
+            'first_name' => 'It',
+            'last_name' => 'Groupé',
+            'status' => CompanyEmployee::STATUS_PENDING,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $documents = $employee->documents()
+            ->whereIn('type', [CompanyEmployeeDocument::TYPE_CIN, CompanyEmployeeDocument::TYPE_CNSS])
+            ->get();
+        foreach ($documents as $document) {
+            $document->update(['status' => CompanyEmployeeDocument::STATUS_PENDING]);
+        }
+
+        $returnUrl = route('gestionnaire.delegated.companies.show', [$prestataire, $company]);
+        $this->actingAs($manager);
+        foreach ($documents as $document) {
+            $this->post(route('gestionnaire.delegated.employees.documents.store', [
+                $prestataire,
+                $employee,
+                $document->type,
+            ]), [
+                'document' => UploadedFile::fake()->create($document->type.'.pdf', 50, 'application/pdf'),
+            ])->assertRedirect($returnUrl);
+        }
+
+        $this->post(route('gestionnaire.employees.documents.approve-selected', $employee), [
+            'document_ids' => $documents->modelKeys(),
+        ])
+            ->assertRedirect(route('gestionnaire.employees.show', $employee))
+            ->assertSessionHas('status', '2 documents validés.');
+
+        $this->post(route('gestionnaire.delegated.employees.documents.approve-selected', [$prestataire, $employee]), [
+            'document_ids' => $documents->modelKeys(),
+        ])->assertConflict();
+
+        foreach ($documents as $document) {
+            $this->assertSame(CompanyEmployeeDocument::STATUS_VALIDATED, $document->fresh()->status);
+            $this->assertSame($manager->getKey(), $document->fresh()->validated_by);
+            $this->assertNotNull($document->fresh()->validated_at);
+            $this->assertSame($manager->getKey(), $document->fresh()->versions()->sole()->uploaded_by);
+            $this->assertDatabaseHas('company_employee_histories', [
+                'company_employee_id' => $employee->getKey(),
+                'company_employee_document_id' => $document->getKey(),
+                'user_id' => $manager->getKey(),
+                'action' => 'document_validated',
+            ]);
+        }
+    }
+
+    public function test_delegated_employee_document_rejection_keeps_the_reason_after_manager_upload(): void
+    {
+        Storage::fake('documents_private');
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire');
+        $company = $this->company($prestataire, 'Entreprise rejet CIN délégué');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+        $employee = $company->employees()->create([
+            'first_name' => 'It',
+            'last_name' => 'Rejet dépôt',
+            'status' => CompanyEmployee::STATUS_PENDING,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $document = $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_CIN)->firstOrFail();
+        $document->update(['status' => CompanyEmployeeDocument::STATUS_PENDING]);
+        $returnUrl = route('gestionnaire.delegated.companies.show', [$prestataire, $company]);
+        $reason = 'Le document doit être redéposé plus lisiblement.';
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.employees.documents.store', [
+                $prestataire,
+                $employee,
+                $document->type,
+            ]), [
+                'document' => UploadedFile::fake()->create('cin-rejet.pdf', 50, 'application/pdf'),
+            ])
+            ->assertRedirect($returnUrl);
+
+        $this->post(route('gestionnaire.delegated.employees.documents.reject', [$prestataire, $employee, $document]), [
+            'reason' => $reason,
+        ])
+            ->assertRedirect($returnUrl)
+            ->assertSessionHas('status', 'Le document a été rejeté et le statut global de l’employé a été actualisé.');
+
+        $document->refresh();
+        $this->assertSame(CompanyEmployeeDocument::STATUS_REJECTED, $document->status);
+        $this->assertSame($reason, $document->rejection_reason);
+        $this->assertSame($manager->getKey(), $document->validated_by);
+        $this->assertNotNull($document->validated_at);
+        $this->assertSame($manager->getKey(), $document->versions()->sole()->uploaded_by);
+    }
+
+    public function test_delegated_employee_document_actions_reject_an_employee_from_another_prestataire(): void
+    {
+        $manager = $this->primaryManager();
+        $selectedPrestataire = $this->userWithRole('prestataire');
+        $ownerPrestataire = $this->userWithRole('prestataire');
+        $company = $this->company($ownerPrestataire, 'Entreprise employé hors contexte');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+        $employee = $company->employees()->create([
+            'first_name' => 'Employé',
+            'last_name' => 'Hors contexte',
+            'status' => CompanyEmployee::STATUS_PENDING,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $document = $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_CIN)->firstOrFail();
+        $document->update(['status' => CompanyEmployeeDocument::STATUS_PENDING]);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.employees.documents.reject', [
+                $selectedPrestataire,
+                $employee,
+                $document,
+            ]), ['reason' => 'Document incorrect à remplacer.'])
+            ->assertNotFound();
+        $this->post(route('gestionnaire.delegated.employees.documents.approve', [
+            $selectedPrestataire,
+            $employee,
+            $document,
+        ]))->assertNotFound();
+        $this->post(route('gestionnaire.delegated.employees.documents.approve-selected', [
+            $selectedPrestataire,
+            $employee,
+        ]), [
+            'document_ids' => [$document->getKey()],
+        ])->assertNotFound();
+
+        $this->assertSame(CompanyEmployeeDocument::STATUS_PENDING, $document->fresh()->status);
+        $this->assertNull($document->fresh()->rejection_reason);
+        $this->assertDatabaseMissing('company_employee_histories', [
+            'company_employee_document_id' => $document->getKey(),
+            'action' => 'document_rejected',
         ]);
     }
 
@@ -1302,6 +2067,11 @@ class DelegatedDossierManagementTest extends TestCase
                 'document_ids' => [$document->getKey()],
             ])
             ->assertNotFound();
+        $this->post(route('gestionnaire.delegated.companies.documents.approve', [
+            $selectedPrestataire,
+            $company,
+            $document,
+        ]))->assertNotFound();
 
         $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
         $this->assertNull($document->fresh()->validated_by);
@@ -1311,7 +2081,7 @@ class DelegatedDossierManagementTest extends TestCase
         ]);
     }
 
-    public function test_primary_manager_document_uploads_for_children_keep_the_existing_pending_workflow(): void
+    public function test_primary_manager_can_validate_self_uploaded_child_documents_individually_and_in_bulk(): void
     {
         Storage::fake('documents_private');
         Notification::fake();
@@ -1328,6 +2098,11 @@ class DelegatedDossierManagementTest extends TestCase
             'label' => CompanyEmployeeDocument::labelForType(CompanyEmployeeDocument::allTypes()[0]),
             'status' => CompanyEmployeeDocument::STATUS_DRAFT,
         ]);
+        $employeeBulkDocument = $employee->documents()->create([
+            'type' => CompanyEmployeeDocument::allTypes()[1],
+            'label' => CompanyEmployeeDocument::labelForType(CompanyEmployeeDocument::allTypes()[1]),
+            'status' => CompanyEmployeeDocument::STATUS_DRAFT,
+        ]);
         $machinery = $company->machinery()->create([
             'designation' => 'Camion test',
             'category' => 'Transport',
@@ -1336,6 +2111,11 @@ class DelegatedDossierManagementTest extends TestCase
         $machineryDocument = $machinery->documents()->create([
             'type' => CompanyMachineryDocument::allTypes()[0],
             'label' => CompanyMachineryDocument::labelForType(CompanyMachineryDocument::allTypes()[0]),
+            'status' => CompanyMachineryDocument::STATUS_DRAFT,
+        ]);
+        $machineryBulkDocument = $machinery->documents()->create([
+            'type' => CompanyMachineryDocument::allTypes()[1],
+            'label' => CompanyMachineryDocument::labelForType(CompanyMachineryDocument::allTypes()[1]),
             'status' => CompanyMachineryDocument::STATUS_DRAFT,
         ]);
         $tooling = $company->toolings()->create([
@@ -1350,35 +2130,69 @@ class DelegatedDossierManagementTest extends TestCase
             'label' => CompanyToolingDocument::labelForType($toolingType),
             'status' => CompanyToolingDocument::STATUS_DRAFT,
         ]);
-        $file = UploadedFile::fake()->create('piece.pdf', 30, 'application/pdf');
-
+        $toolingBulkType = CompanyToolingDocument::standardTypes()[1];
+        $toolingBulkDocument = $tooling->documents()->create([
+            'type' => $toolingBulkType,
+            'label' => CompanyToolingDocument::labelForType($toolingBulkType),
+            'status' => CompanyToolingDocument::STATUS_DRAFT,
+        ]);
         $this->actingAs($manager)
             ->post(route('gestionnaire.delegated.employees.documents.store', [
                 $prestataire,
                 $employee,
                 $employeeDocument->type,
-            ]), ['document' => $file])
+            ]), ['document' => UploadedFile::fake()->create('employee.pdf', 30, 'application/pdf')])
             ->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
+
+        $this->post(route('gestionnaire.delegated.employees.documents.store', [
+            $prestataire,
+            $employee,
+            $employeeBulkDocument->type,
+        ]), [
+            'document' => UploadedFile::fake()->create('employee-bulk.pdf', 30, 'application/pdf'),
+        ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
 
         $this->post(route('gestionnaire.delegated.machinery.documents.store', [
             $prestataire,
             $machinery,
             $machineryDocument->type,
-        ]), ['document' => $file])
+        ]), ['document' => UploadedFile::fake()->create('machinery.pdf', 30, 'application/pdf')])
             ->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
+
+        $this->post(route('gestionnaire.delegated.machinery.documents.store', [
+            $prestataire,
+            $machinery,
+            $machineryBulkDocument->type,
+        ]), [
+            'document' => UploadedFile::fake()->create('machinery-bulk.pdf', 30, 'application/pdf'),
+        ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
 
         $this->post(route('gestionnaire.delegated.toolings.documents.store', [
             $prestataire,
             $tooling,
             $toolingDocument->type,
-        ]), ['document' => $file])
+        ]), ['document' => UploadedFile::fake()->create('tooling.pdf', 30, 'application/pdf')])
             ->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
+        $this->post(route('gestionnaire.delegated.toolings.documents.store', [
+            $prestataire,
+            $tooling,
+            $toolingBulkDocument->type,
+        ]), [
+            'document' => UploadedFile::fake()->create('tooling-bulk.pdf', 30, 'application/pdf'),
+        ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
         $this->post(route('gestionnaire.delegated.toolings.documents.custom.store', [$prestataire, $tooling]), [
             'label' => 'Rapport complémentaire',
             'document' => UploadedFile::fake()->create('rapport.pdf', 30, 'application/pdf'),
         ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
 
-        foreach ([$employeeDocument, $machineryDocument, $toolingDocument] as $document) {
+        foreach ([
+            $employeeDocument,
+            $employeeBulkDocument,
+            $machineryDocument,
+            $machineryBulkDocument,
+            $toolingDocument,
+            $toolingBulkDocument,
+        ] as $document) {
             $document->refresh();
             $version = $document->versions()->sole();
 
@@ -1406,26 +2220,65 @@ class DelegatedDossierManagementTest extends TestCase
         $company->update(['status' => Company::STATUS_VALIDATED]);
         $approvalRequests = [
             [
-                route('gestionnaire.employees.documents.approve', [$employee, $employeeDocument]),
-                route('gestionnaire.employees.documents.approve-selected', $employee),
-                $employeeDocument,
+                'single_route' => route('gestionnaire.employees.documents.approve', [$employee, $employeeDocument]),
+                'bulk_route' => route('gestionnaire.employees.documents.approve-selected', $employee),
+                'single_document' => $employeeDocument,
+                'bulk_document' => $employeeBulkDocument,
+                'show_route' => route('gestionnaire.employees.show', $employee),
+                'history_table' => 'company_employee_histories',
+                'owner_column' => 'company_employee_id',
+                'document_column' => 'company_employee_document_id',
+                'owner_id' => $employee->getKey(),
             ],
             [
-                route('gestionnaire.machinery.documents.approve', [$machinery, $machineryDocument]),
-                route('gestionnaire.machinery.documents.approve-selected', $machinery),
-                $machineryDocument,
+                'single_route' => route('gestionnaire.machinery.documents.approve', [$machinery, $machineryDocument]),
+                'bulk_route' => route('gestionnaire.machinery.documents.approve-selected', $machinery),
+                'single_document' => $machineryDocument,
+                'bulk_document' => $machineryBulkDocument,
+                'show_route' => route('gestionnaire.machinery.show', $machinery),
+                'history_table' => 'company_machinery_histories',
+                'owner_column' => 'company_machinery_id',
+                'document_column' => 'company_machinery_document_id',
+                'owner_id' => $machinery->getKey(),
             ],
             [
-                route('gestionnaire.toolings.documents.approve', [$tooling, $toolingDocument]),
-                route('gestionnaire.toolings.documents.approve-selected', $tooling),
-                $toolingDocument,
+                'single_route' => route('gestionnaire.toolings.documents.approve', [$tooling, $toolingDocument]),
+                'bulk_route' => route('gestionnaire.toolings.documents.approve-selected', $tooling),
+                'single_document' => $toolingDocument,
+                'bulk_document' => $toolingBulkDocument,
+                'show_route' => route('gestionnaire.toolings.show', $tooling),
+                'history_table' => 'company_tooling_histories',
+                'owner_column' => 'company_tooling_id',
+                'document_column' => 'company_tooling_document_id',
+                'owner_id' => $tooling->getKey(),
             ],
         ];
 
-        foreach ($approvalRequests as [$singleRoute, $bulkRoute, $document]) {
-            $this->post($singleRoute)->assertStatus(409);
-            $this->post($bulkRoute, ['document_ids' => [$document->getKey()]])->assertStatus(409);
-            $this->assertSame('pending', $document->fresh()->status);
+        foreach ($approvalRequests as $approvalRequest) {
+            $this->post($approvalRequest['single_route'])
+                ->assertRedirect($approvalRequest['show_route']);
+            $this->post($approvalRequest['bulk_route'], [
+                'document_ids' => [$approvalRequest['bulk_document']->getKey()],
+            ])->assertRedirect($approvalRequest['show_route'])
+                ->assertSessionHas('status', '1 document validé.');
+
+            foreach ([$approvalRequest['single_document'], $approvalRequest['bulk_document']] as $document) {
+                $document->refresh();
+                $this->assertSame(CompanyEmployeeDocument::STATUS_VALIDATED, $document->status);
+                $this->assertSame($manager->getKey(), $document->validated_by);
+                $this->assertNotNull($document->validated_at);
+                $this->assertSame(
+                    $manager->getKey(),
+                    $document->versions()->where('is_current', true)->sole()->uploaded_by,
+                );
+                $this->assertDatabaseHas($approvalRequest['history_table'], [
+                    $approvalRequest['owner_column'] => $approvalRequest['owner_id'],
+                    $approvalRequest['document_column'] => $document->getKey(),
+                    'action' => 'document_validated',
+                    'to_status' => CompanyEmployeeDocument::STATUS_VALIDATED,
+                    'user_id' => $manager->getKey(),
+                ]);
+            }
         }
     }
 
@@ -1580,6 +2433,17 @@ class DelegatedDossierManagementTest extends TestCase
         }
 
         return $company;
+    }
+
+    private function createEmployeeDocuments(CompanyEmployee $employee): void
+    {
+        foreach (CompanyEmployeeDocument::allTypes() as $type) {
+            $employee->documents()->create([
+                'type' => $type,
+                'label' => CompanyEmployeeDocument::labelForType($type),
+                'status' => CompanyEmployeeDocument::STATUS_DRAFT,
+            ]);
+        }
     }
 
     private function prepareRequiredCompanyDocuments(

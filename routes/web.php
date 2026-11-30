@@ -545,6 +545,14 @@ Route::middleware([
                 ->whereNumber(['prestataire', 'company'])
                 ->middleware('manager.permission:entreprises.validate')
                 ->name('companies.documents.approve-selected');
+            Route::post('/{prestataire}/entreprise/{company}/documents/{document}/approve', [GestionnaireCompanyController::class, 'approveDelegatedDocument'])
+                ->whereNumber(['prestataire', 'company', 'document'])
+                ->middleware('manager.permission:entreprises.validate')
+                ->name('companies.documents.approve');
+            Route::post('/{prestataire}/entreprise/{company}/documents/{document}/reject', [GestionnaireCompanyController::class, 'rejectDelegatedDocument'])
+                ->whereNumber(['prestataire', 'company', 'document'])
+                ->middleware('manager.permission:entreprises.reject')
+                ->name('companies.documents.reject');
             Route::post('/{prestataire}/entreprise/{company}/documents/{type}', [DelegatedDossierController::class, 'storeCompanyDocument'])
                 ->whereNumber(['prestataire', 'company'])
                 ->name('companies.documents.store');
@@ -573,9 +581,21 @@ Route::middleware([
             Route::put('/{prestataire}/employes/{employee}', [DelegatedDossierController::class, 'updateEmployee'])
                 ->whereNumber(['prestataire', 'employee'])
                 ->name('employees.update');
+            Route::post('/{prestataire}/employes/{employee}/documents/approve-selected', [GestionnaireCompanyEmployeeController::class, 'approveSelectedDelegatedDocuments'])
+                ->whereNumber(['prestataire', 'employee'])
+                ->middleware('manager.permission:employees.validate')
+                ->name('employees.documents.approve-selected');
             Route::post('/{prestataire}/employes/{employee}/documents/{type}', [DelegatedDossierController::class, 'storeEmployeeDocument'])
                 ->whereNumber(['prestataire', 'employee'])
                 ->name('employees.documents.store');
+            Route::post('/{prestataire}/employes/{employee}/documents/{document}/approve', [GestionnaireCompanyEmployeeController::class, 'approveDelegatedDocument'])
+                ->whereNumber(['prestataire', 'employee', 'document'])
+                ->middleware('manager.permission:employees.validate')
+                ->name('employees.documents.approve');
+            Route::post('/{prestataire}/employes/{employee}/documents/{document}/reject', [GestionnaireCompanyEmployeeController::class, 'rejectDelegatedDocument'])
+                ->whereNumber(['prestataire', 'employee', 'document'])
+                ->middleware('manager.permission:employees.reject')
+                ->name('employees.documents.reject');
             Route::post('/{prestataire}/employes/{employee}/submit', [DelegatedDossierController::class, 'submitEmployee'])
                 ->whereNumber(['prestataire', 'employee'])
                 ->name('employees.submit');

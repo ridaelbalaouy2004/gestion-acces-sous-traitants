@@ -1,5 +1,5 @@
 <form
-    id="bulk-document-approval-form"
+    id="{{ $formId ?? 'bulk-document-approval-form' }}"
     data-bulk-document-form
     method="POST"
     action="{{ $action }}"
@@ -17,7 +17,8 @@
     </button>
 </form>
 
-<script>
+@once
+    <script>
     document.addEventListener('DOMContentLoaded', () => {
         document.querySelectorAll('[data-bulk-document-approval]').forEach((container) => {
             const submitButton = container.querySelector('[data-bulk-document-submit]');
@@ -37,4 +38,5 @@
             updateSelection();
         });
     });
-</script>
+    </script>
+@endonce
