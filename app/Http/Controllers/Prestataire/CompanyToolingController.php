@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Prestataire;
 
+use App\DocumentExpirationPolicy;
 use App\DocumentWorkflowStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
@@ -516,7 +517,8 @@ class CompanyToolingController extends Controller
         ?string $customLabel = null,
         ?array $validated = null,
     ): RedirectResponse {
-        $validated ??= $request->validate($this->documentRules());
+        $documentType = $customType ?? $document?->type;
+        $validated ??= $request->validate($this->documentRules($documentType));
         $file = $validated['document'];
         if (! $file instanceof UploadedFile) {
             throw new RuntimeException('Le fichier transmis n’est pas valide.');
@@ -568,18 +570,23 @@ class CompanyToolingController extends Controller
                 $currentVersion = $lockedDocument->versions()->where('is_current', true)->lockForUpdate()->first();
                 $versionNumber = ($lockedDocument->versions()->max('version') ?? 0) + 1;
 
-                $lockedDocument->update([
+                $documentAttributes = [
                     'file_name' => $fileName,
                     'file_path' => $path,
                     'mime_type' => $file->getMimeType(),
                     'issued_at' => $validated['issued_at'] ?? null,
-                    'expires_at' => $validated['expires_at'] ?? null,
                     'status' => CompanyToolingDocument::STATUS_PENDING,
                     'rejection_reason' => null,
                     'submitted_at' => now(),
                     'validated_by' => null,
                     'validated_at' => null,
-                ]);
+                ];
+
+                if (DocumentExpirationPolicy::requiresExpirationDate(CompanyToolingDocument::class, $lockedDocument->type)) {
+                    $documentAttributes['expires_at'] = $validated['expires_at'] ?? null;
+                }
+
+                $lockedDocument->update($documentAttributes);
                 $currentVersion?->update(['is_current' => false]);
                 $version = $lockedDocument->versions()->create([
                     'version' => $versionNumber,
@@ -676,13 +683,18 @@ class CompanyToolingController extends Controller
     /**
      * @return array<string, array<int, string>>
      */
-    private function documentRules(): array
+    private function documentRules(?string $type = null): array
     {
-        return [
+        $rules = [
             'document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'mimetypes:application/pdf,image/jpeg,image/png', 'max:10240'],
             'issued_at' => ['nullable', 'date'],
-            'expires_at' => ['nullable', 'date'],
         ];
+
+        if ($type === null || DocumentExpirationPolicy::requiresExpirationDate(CompanyToolingDocument::class, $type)) {
+            $rules['expires_at'] = ['nullable', 'date'];
+        }
+
+        return $rules;
     }
 
     /**

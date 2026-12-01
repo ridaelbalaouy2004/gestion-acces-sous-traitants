@@ -121,7 +121,7 @@
                             :accept="in_array($document->type, \App\Models\CompanyDocument::hseTypes(), true) ? '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png' : '.pdf,.jpg,.jpeg,.png,.xls,.xlsx,.doc,.docx'"
                             :max-bytes="10485760"
                         />
-                        @if ($document->type !== \App\Models\CompanyDocument::TYPE_LISTE_PERSONNEL)
+                        @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyDocument::class, $document->type))
                             <div>
                                 <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’expiration</label>
                                 <input type="date" name="expires_at" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">

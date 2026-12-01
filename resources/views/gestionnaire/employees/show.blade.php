@@ -168,7 +168,7 @@
                             <p class="mt-1 text-sm text-slate-500">
                                 @if (in_array($document->type, $optionalDocumentTypes, true))
                                     <span class="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">Facultatif</span>
-                                    <span class="ml-2">Si téléversé : validation et validité requises</span>
+                                    <span class="ml-2">{{ \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) ? 'Si téléversé : validation et validité requises' : 'Si téléversé : validation requise' }}</span>
                                 @elseif (in_array($document->type, $requiredDocumentTypes, true))
                                     Obligatoire pour la soumission et la validation
                                 @else
@@ -192,7 +192,7 @@
                             @else
                                 <span class="truncate max-w-[200px] sm:max-w-xs block font-medium text-slate-700" title="{{ $document->file_name ?: 'Document enregistré' }}">{{ $document->file_name ?: 'Document enregistré' }}</span>
                             @endif
-                            @if ($document->expires_at)<span class="text-slate-600">Expire le {{ $document->expires_at->format('d/m/Y') }}</span>@endif
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) && $document->expires_at)<span class="text-slate-600">Expire le {{ $document->expires_at->format('d/m/Y') }}</span>@endif
                         </div>
                     @endif
                     @if ($document->rejection_reason)

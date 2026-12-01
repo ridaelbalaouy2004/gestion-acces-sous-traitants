@@ -66,7 +66,7 @@
                             <p class="mt-1 text-sm text-slate-500">
                                 @if (in_array($document->type, $optionalDocumentTypes, true))
                                     <span class="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">Facultatif</span>
-                                    <span class="ml-2">Si téléversé : validation et validité requises</span>
+                                    <span class="ml-2">{{ \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) ? 'Si téléversé : validation et validité requises' : 'Si téléversé : validation requise' }}</span>
                                 @elseif (in_array($document->type, $requiredDocumentTypes, true))
                                     Obligatoire pour la soumission et la validation
                                 @else
@@ -87,7 +87,7 @@
                                 'downloadLabel' => 'Télécharger le document',
                                 'fileName' => $document->file_name,
                             ])
-                            @if ($document->expires_at)
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) && $document->expires_at)
                                 <span class="text-slate-600">Expire le {{ $document->expires_at->format('d/m/Y') }}</span>
                             @endif
                         </div>
@@ -110,7 +110,7 @@
 
                     <form method="POST" action="{{ route('prestataire.employees.documents.store', [$employee, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                         @csrf
-                        <div class="grid gap-4 sm:grid-cols-2">
+                        <div class="grid gap-4 {{ \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) ? 'sm:grid-cols-2' : '' }}">
                             <div>
                                 <label for="document-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">{{ $document->file_path ? 'Remplacer le fichier' : 'Téléverser le fichier' }}</label>
                                 <x-file-upload
@@ -123,11 +123,13 @@
                                 <p class="mt-1 text-xs text-slate-500">PDF, JPG, JPEG ou PNG · 10 Mo maximum.</p>
                                 @error('document')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                             </div>
-                            <div>
-                                <label for="expires-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration <span class="font-normal text-slate-500">(si applicable)</span></label>
-                                <input id="expires-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
-                                @error('expires_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
-                            </div>
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type))
+                                <div>
+                                    <label for="expires-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration <span class="font-normal text-slate-500">(si applicable)</span></label>
+                                    <input id="expires-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                    @error('expires_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                                </div>
+                            @endif
                         </div>
                         <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100">Enregistrer le document</button>
                     </form>

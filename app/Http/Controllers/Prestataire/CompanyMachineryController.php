@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Prestataire;
 
+use App\DocumentExpirationPolicy;
 use App\DocumentWorkflowStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
@@ -338,11 +339,16 @@ class CompanyMachineryController extends Controller
     {
         $machinery = $this->ownedMachinery($request, $machinery);
         abort_unless(in_array($type, CompanyMachineryDocument::allTypes(), true), 404);
-        $validated = $request->validate([
+        $validationRules = [
             'document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'mimetypes:application/pdf,image/jpeg,image/png', 'max:10240'],
             'issued_at' => ['nullable', 'date'],
-            'expires_at' => ['nullable', 'date'],
-        ], [
+        ];
+
+        if (DocumentExpirationPolicy::requiresExpirationDate(CompanyMachineryDocument::class, $type)) {
+            $validationRules['expires_at'] = ['nullable', 'date'];
+        }
+
+        $validated = $request->validate($validationRules, [
             'document.required' => 'Veuillez sélectionner un fichier.',
             'document.mimes' => 'Le fichier doit être au format PDF, JPG, JPEG ou PNG.',
             'document.mimetypes' => 'Le type de fichier envoyé n’est pas autorisé.',
@@ -383,18 +389,23 @@ class CompanyMachineryController extends Controller
                 $currentVersion = $document->versions()->where('is_current', true)->lockForUpdate()->first();
                 $versionNumber = ($document->versions()->max('version') ?? 0) + 1;
 
-                $document->update([
+                $documentAttributes = [
                     'file_name' => $fileName,
                     'file_path' => $path,
                     'mime_type' => $file->getMimeType(),
                     'issued_at' => $validated['issued_at'] ?? null,
-                    'expires_at' => $validated['expires_at'] ?? null,
                     'status' => CompanyMachineryDocument::STATUS_PENDING,
                     'rejection_reason' => null,
                     'submitted_at' => now(),
                     'validated_by' => null,
                     'validated_at' => null,
-                ]);
+                ];
+
+                if (DocumentExpirationPolicy::requiresExpirationDate(CompanyMachineryDocument::class, $type)) {
+                    $documentAttributes['expires_at'] = $validated['expires_at'] ?? null;
+                }
+
+                $document->update($documentAttributes);
                 $currentVersion?->update(['is_current' => false]);
                 $version = $document->versions()->create([
                     'version' => $versionNumber,

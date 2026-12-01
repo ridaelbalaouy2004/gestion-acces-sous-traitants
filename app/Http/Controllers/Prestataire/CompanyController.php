@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Prestataire;
 
+use App\DocumentExpirationPolicy;
 use App\DocumentWorkflowStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
@@ -311,7 +312,7 @@ class CompanyController extends Controller
             'document' => $documentRules,
         ];
 
-        if ($documentType !== CompanyDocument::TYPE_LISTE_PERSONNEL) {
+        if (DocumentExpirationPolicy::requiresExpirationDate(CompanyDocument::class, $documentType)) {
             $validationRules['expires_at'] = ['nullable', 'date'];
         }
 
@@ -376,7 +377,7 @@ class CompanyController extends Controller
                 'validated_at' => null,
             ];
 
-            if ($documentType !== CompanyDocument::TYPE_LISTE_PERSONNEL) {
+            if (DocumentExpirationPolicy::requiresExpirationDate(CompanyDocument::class, $documentType)) {
                 $documentAttributes['expires_at'] = $validated['expires_at'] ?? null;
             }
 

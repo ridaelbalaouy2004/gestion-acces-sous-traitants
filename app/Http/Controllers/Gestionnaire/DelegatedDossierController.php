@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Gestionnaire;
 
+use App\DocumentExpirationPolicy;
 use App\DocumentWorkflowStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
@@ -1141,12 +1142,11 @@ class DelegatedDossierController extends Controller
                     'validated_at' => null,
                 ];
 
-                if ($kind === 'company' && $type !== CompanyDocument::TYPE_LISTE_PERSONNEL) {
-                    $documentAttributes['expires_at'] = $validated['expires_at'] ?? null;
-                } elseif ($kind === 'employee') {
-                    $documentAttributes['expires_at'] = $validated['expires_at'] ?? null;
-                } elseif (in_array($kind, ['machinery', 'tooling'], true)) {
+                if (in_array($kind, ['machinery', 'tooling'], true)) {
                     $documentAttributes['issued_at'] = $validated['issued_at'] ?? null;
+                }
+
+                if (DocumentExpirationPolicy::requiresExpirationDate($documentClass, $type)) {
                     $documentAttributes['expires_at'] = $validated['expires_at'] ?? null;
                 }
 
@@ -1252,18 +1252,28 @@ class DelegatedDossierController extends Controller
             $documentRules[] = 'max:10240';
             $rules = ['document' => $documentRules];
 
-            if ($type !== CompanyDocument::TYPE_LISTE_PERSONNEL) {
+            if ($type !== null && DocumentExpirationPolicy::requiresExpirationDate(CompanyDocument::class, $type)) {
                 $rules['expires_at'] = ['nullable', 'date'];
             }
 
             return $rules;
         }
 
-        return [
+        $documentClass = match ($kind) {
+            'employee' => CompanyEmployeeDocument::class,
+            'machinery' => CompanyMachineryDocument::class,
+            'tooling' => CompanyToolingDocument::class,
+        };
+        $rules = [
             'document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'mimetypes:application/pdf,image/jpeg,image/png', 'max:10240'],
             ...($kind === 'employee' ? [] : ['issued_at' => ['nullable', 'date']]),
-            'expires_at' => ['nullable', 'date'],
         ];
+
+        if ($type === null || DocumentExpirationPolicy::requiresExpirationDate($documentClass, $type)) {
+            $rules['expires_at'] = ['nullable', 'date'];
+        }
+
+        return $rules;
     }
 
     private function notifyDocumentReviewers(

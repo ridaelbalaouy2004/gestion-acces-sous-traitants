@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\DocumentExpirationPolicy;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
@@ -183,7 +184,7 @@ class Company extends Model
         }
 
         if (
-            $document->type !== CompanyDocument::TYPE_LISTE_PERSONNEL
+            DocumentExpirationPolicy::requiresExpirationDate(CompanyDocument::class, $document->type)
             && $document->expires_at !== null
             && $document->expires_at->lt(today())
         ) {

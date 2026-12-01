@@ -221,7 +221,7 @@
                     </div>
 
                     <dl class="mt-4 grid gap-3 sm:grid-cols-2">
-                        @if ($document->type !== \App\Models\CompanyDocument::TYPE_LISTE_PERSONNEL)
+                        @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyDocument::class, $document->type))
                             <div>
                                 <dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’expiration</dt>
                                 <dd class="mt-1 text-sm text-slate-800">{{ $document->expires_at?->format('d/m/Y') ?? '—' }}</dd>

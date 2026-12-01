@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\DocumentExpirationPolicy;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
@@ -171,7 +172,11 @@ class CompanyEmployee extends Model
             $reasons[] = $statusProblem;
         }
 
-        if ($document->expires_at !== null && $document->expires_at->lt(today())) {
+        if (
+            DocumentExpirationPolicy::requiresExpirationDate(CompanyEmployeeDocument::class, $document->type)
+            && $document->expires_at !== null
+            && $document->expires_at->lt(today())
+        ) {
             $reasons[] = 'date d’expiration dépassée';
         }
 

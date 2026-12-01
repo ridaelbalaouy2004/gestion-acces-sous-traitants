@@ -942,7 +942,7 @@ class CompanyEmployeeWorkflowTest extends TestCase
         $this->assertSame(CompanyEmployeeDocument::STATUS_VALIDATED, $cinDocument->fresh()->status);
     }
 
-    public function test_manager_cannot_approve_employee_with_missing_pending_or_expired_required_documents(): void
+    public function test_manager_can_approve_employee_with_expired_nonrenewable_document_after_required_checks_pass(): void
     {
         $prestataire = $this->makePrestataire('Prestataire vérification documentaire');
         $manager = $this->makeManager('Gestionnaire vérification documentaire');
@@ -990,13 +990,7 @@ class CompanyEmployeeWorkflowTest extends TestCase
             'expires_at' => now()->subDay()->toDateString(),
         ]);
         $this->post(route('gestionnaire.employees.approve', $employee))
-            ->assertStatus(409)
-            ->assertSeeText('date d’expiration dépassée');
-
-        $missingDocument->update(['expires_at' => now()->addYear()->toDateString()]);
-        $this->post(route('gestionnaire.employees.approve', $employee))
             ->assertRedirect(route('gestionnaire.employees.show', $employee));
-
         $this->assertSame(CompanyEmployee::STATUS_VALIDATED, $employee->fresh()->status);
     }
 

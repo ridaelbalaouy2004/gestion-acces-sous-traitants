@@ -311,7 +311,7 @@ class CompanyWorkflowTest extends TestCase
         $this->assertDatabaseHas('company_document_versions', ['company_document_id' => $document->id]);
     }
 
-    public function test_personnel_list_is_required_and_only_its_form_omits_expiration(): void
+    public function test_company_document_forms_show_expiration_only_for_periodically_renewed_types(): void
     {
         $this->assertContains(CompanyDocument::TYPE_LISTE_PERSONNEL, CompanyDocument::requiredTypes());
         $this->assertSame(
@@ -422,7 +422,7 @@ class CompanyWorkflowTest extends TestCase
             ->get(route('gestionnaire.companies.show', $company))
             ->assertOk();
         $managerHtml = $managerResponse->getContent();
-        $this->assertSame(count(CompanyDocument::requiredTypes()) - 1, substr_count($managerHtml, 'Date d’expiration'));
+        $this->assertSame(3, substr_count($managerHtml, 'Date d’expiration'));
         $this->assertStringNotContainsString($document->expires_at->format('d/m/Y'), $managerHtml);
         $this->assertStringNotContainsString('date d’expiration dépassée', $managerHtml);
 

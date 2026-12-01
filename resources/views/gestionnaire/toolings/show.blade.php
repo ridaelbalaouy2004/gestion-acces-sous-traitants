@@ -141,11 +141,11 @@
                         </div>
                         @include('shared.company-toolings.status', ['status' => $document->status])
                     </div>
-                    @if ($document->issued_at || $document->expires_at)
+                    @if ($document->issued_at || (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type) && $document->expires_at))
                         <p class="mt-3 text-sm text-slate-600">
                             @if ($document->issued_at)Émis le {{ $document->issued_at->format('d/m/Y') }}@endif
-                            @if ($document->issued_at && $document->expires_at) · @endif
-                            @if ($document->expires_at)Expire le {{ $document->expires_at->format('d/m/Y') }}@endif
+                            @if ($document->issued_at && \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type) && $document->expires_at) · @endif
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type) && $document->expires_at)Expire le {{ $document->expires_at->format('d/m/Y') }}@endif
                         </p>
                     @endif
                     @if ($document->rejection_reason)

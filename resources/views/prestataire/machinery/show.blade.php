@@ -89,11 +89,11 @@
                         </div>
                         @include('shared.company-machinery.status', ['status' => $document->status])
                     </div>
-                    @if ($document->issued_at || $document->expires_at)
+                    @if ($document->issued_at || (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->expires_at))
                         <p class="mt-3 text-sm text-slate-600">
                             @if ($document->issued_at)Émis le {{ $document->issued_at->format('d/m/Y') }}@endif
-                            @if ($document->issued_at && $document->expires_at) · @endif
-                            @if ($document->expires_at)Expire le {{ $document->expires_at->format('d/m/Y') }}@endif
+                            @if ($document->issued_at && \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->expires_at) · @endif
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->expires_at)Expire le {{ $document->expires_at->format('d/m/Y') }}@endif
                         </p>
                     @endif
                     @include('shared.document-rejection-reason', ['document' => $document])
@@ -111,7 +111,7 @@
                     @endif
                     <form method="POST" action="{{ route('prestataire.machinery.documents.store', [$machinery, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                         @csrf
-                        <div class="grid gap-4 sm:grid-cols-3">
+                        <div class="grid gap-4 {{ \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }}">
                             <div>
                                 <label for="document-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">{{ $document->file_path ? 'Remplacer le fichier' : 'Téléverser le fichier' }}</label>
                                 <x-file-upload
@@ -127,16 +127,20 @@
                                 <label for="issued-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’émission</label>
                                 <input id="issued-{{ $document->type }}" name="issued_at" type="date" value="{{ old('issued_at', $document->issued_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                             </div>
-                            <div>
-                                <label for="expires-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration</label>
-                                <input id="expires-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
-                            </div>
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type))
+                                <div>
+                                    <label for="expires-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration</label>
+                                    <input id="expires-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                </div>
+                            @endif
                         </div>
                         <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100">Enregistrer le document</button>
                     </form>
                     @error('document')<p class="mt-2 text-sm text-red-700">{{ $message }}</p>@enderror
                     @error('issued_at')<p class="mt-2 text-sm text-red-700">{{ $message }}</p>@enderror
-                    @error('expires_at')<p class="mt-2 text-sm text-red-700">{{ $message }}</p>@enderror
+                    @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type))
+                        @error('expires_at')<p class="mt-2 text-sm text-red-700">{{ $message }}</p>@enderror
+                    @endif
                 </article>
             @endforeach
         </section>
