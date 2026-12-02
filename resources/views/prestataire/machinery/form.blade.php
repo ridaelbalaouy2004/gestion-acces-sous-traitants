@@ -29,7 +29,7 @@
                 @if ($machinery)
                     <p class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-700">{{ $companies->first()->name }}</p>
                 @else
-                    <select id="company_id" name="company_id" required class="form-control min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900">
+                    <select id="company_id" name="company_id" required data-machinery-company-select class="form-control min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900">
                         <option value="">Sélectionner une entreprise</option>
                         @foreach ($companies as $company)
                             <option value="{{ $company->id }}" @selected((string) old('company_id', $contextCompany->id ?? null) === (string) $company->id)>{{ $company->name }}</option>
@@ -37,6 +37,26 @@
                     </select>
                     @error('company_id')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
                 @endif
+            </div>
+
+            <div>
+                <label for="driver_id" class="mb-1.5 block text-sm font-semibold text-slate-700">Chauffeur (optionnel)</label>
+                <select
+                    id="driver_id"
+                    name="driver_id"
+                    @if (! $machinery) data-machinery-driver-select @endif
+                    class="form-control min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900"
+                >
+                    <option value="">Aucun chauffeur</option>
+                    @foreach ($employees as $employee)
+                        <option
+                            value="{{ $employee->id }}"
+                            data-driver-company="{{ $employee->company_id }}"
+                            @selected((string) old('driver_id', $machinery?->driver_id) === (string) $employee->id)
+                        >{{ trim(($employee->first_name ?? '').' '.($employee->last_name ?? '')) ?: 'Employé #'.$employee->id }}</option>
+                    @endforeach
+                </select>
+                @error('driver_id')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
             </div>
 
             <div class="grid gap-4 sm:grid-cols-2">

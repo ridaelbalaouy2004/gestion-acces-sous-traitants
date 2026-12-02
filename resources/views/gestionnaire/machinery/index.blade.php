@@ -78,6 +78,7 @@
                                 <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Entreprise</th>
                                 <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Catégorie</th>
                                 <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">N° de série</th>
+                                <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Chauffeur</th>
                                 <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</th>
                             </tr>
                         </thead>
@@ -96,6 +97,7 @@
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->company->name }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->category }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->serial_number ?: 'N° de série non renseigné' }}</td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->driver ? (trim(($machinery->driver->first_name ?? '').' '.($machinery->driver->last_name ?? '')) ?: 'Employé #'.$machinery->driver->id) : 'Aucun chauffeur assigné' }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-right text-sm">
                                         <a href="{{ route('gestionnaire.machinery.show', $machinery) }}" class="rounded font-semibold text-blue-700 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700">Examiner</a>
                                     </td>

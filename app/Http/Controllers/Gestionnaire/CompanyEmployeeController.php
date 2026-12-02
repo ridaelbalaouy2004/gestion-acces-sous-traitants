@@ -62,6 +62,14 @@ class CompanyEmployeeController extends Controller
 
         $employeeQuery
             ->with(['company:id,name,prestataire_id', 'company.prestataire:id,name'])
+            ->when(
+                $request->user()->hasPermission('machinery.view'),
+                fn (Builder $query) => $query->with([
+                    'drivenMachinery' => fn (Relation $machineryQuery) => $machineryQuery
+                        ->visibleToManager()
+                        ->select(['id', 'company_id', 'driver_id', 'designation']),
+                ]),
+            )
             ->when(isset($filters['prestataire_id']), function (Builder $query) use ($filters): void {
                 $query->whereHas('company', fn (Builder $companyQuery) => $companyQuery
                     ->where('prestataire_id', $filters['prestataire_id']));
@@ -118,6 +126,13 @@ class CompanyEmployeeController extends Controller
             'history.document' => fn (Relation $query) => $query->visibleToManager()->select(['id', 'type', 'label']),
             'validatedBy:id,name',
         ]);
+        if ($request->user()->hasPermission('machinery.view')) {
+            $employee->load([
+                'drivenMachinery' => fn (Relation $query) => $query
+                    ->visibleToManager()
+                    ->select(['id', 'company_id', 'driver_id', 'designation']),
+            ]);
+        }
 
         return $this->page('gestionnaire.employees.show', [
             'employee' => $employee,

@@ -81,6 +81,21 @@
                 </dl>
             @endif
 
+            @if (auth()->user()->hasPermission('machinery.view'))
+                <div class="mt-6 border-t border-slate-100 pt-5">
+                    <h4 class="text-sm font-semibold text-slate-900">Engins conduits</h4>
+                    @if ($employee->drivenMachinery->isNotEmpty())
+                        <ul class="mt-3 flex flex-wrap gap-2">
+                            @foreach ($employee->drivenMachinery as $machinery)
+                                <li class="inline-flex items-center rounded-full bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-800">{{ $machinery->designation }}</li>
+                            @endforeach
+                        </ul>
+                    @else
+                        <p class="mt-2 text-sm text-slate-500">Aucun engin associé.</p>
+                    @endif
+                </div>
+            @endif
+
             @if ($employee->rejection_reason)
                 <div class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4">
                     <h4 class="text-sm font-semibold text-red-900">Motif du rejet de l’employé</h4>

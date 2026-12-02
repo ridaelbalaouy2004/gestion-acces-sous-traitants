@@ -44,6 +44,18 @@
                 <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Numéro de cadenas</dt><dd class="mt-1.5 text-sm text-slate-800">{{ $employee->locker_number ?: '—' }}</dd></div>
                 <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Dernière soumission</dt><dd class="mt-1.5 text-sm text-slate-800">{{ $employee->submitted_at?->format('d/m/Y à H:i') ?? '—' }}</dd></div>
             </dl>
+            <div class="mt-6 border-t border-slate-100 pt-5">
+                <h4 class="text-sm font-semibold text-slate-900">Engins conduits</h4>
+                @if ($employee->drivenMachinery->isNotEmpty())
+                    <ul class="mt-3 flex flex-wrap gap-2">
+                        @foreach ($employee->drivenMachinery as $machinery)
+                            <li class="inline-flex items-center rounded-full bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-800">{{ $machinery->designation }}</li>
+                        @endforeach
+                    </ul>
+                @else
+                    <p class="mt-2 text-sm text-slate-500">Aucun engin associé.</p>
+                @endif
+            </div>
             @if (in_array($employee->status, ['draft', 'rejected'], true))
                 <form method="POST" action="{{ route('prestataire.employees.submit', $employee) }}" class="mt-6 border-t border-slate-100 pt-5">
                     @csrf

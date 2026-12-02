@@ -49,7 +49,10 @@ class CompanyEmployeeController extends Controller
             ->count();
 
         $employeeQuery
-            ->with('company:id,name')
+            ->with([
+                'company:id,name',
+                'drivenMachinery:id,company_id,driver_id,designation',
+            ])
             ->when(isset($filters['company_id']), fn (Builder $query) => $query->where('company_id', $filters['company_id']))
             ->when(isset($filters['status']), fn (Builder $query) => $query->where('status', $filters['status']))
             ->when(isset($filters['position']) && $filters['position'] !== '', fn (Builder $query) => $query->where('position', $filters['position']))
@@ -157,6 +160,7 @@ class CompanyEmployeeController extends Controller
         $employee = $this->ownedEmployee($request, $employee);
         $employee->load([
             'company:id,name,prestataire_id',
+            'drivenMachinery:id,company_id,driver_id,designation',
             'documents.versions.uploadedBy:id,name',
             'documents.validatedBy:id,name',
             'trainings.versions',

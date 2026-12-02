@@ -6,6 +6,35 @@ import { initializeNavigationContext } from './navigation-context.js';
 initializeFileDropzones();
 initializeNavigationContext();
 
+document.querySelectorAll('[data-machinery-company-select]').forEach((companySelect) => {
+    const form = companySelect.closest('form');
+    const driverSelect = form?.querySelector('[data-machinery-driver-select]');
+
+    if (!(companySelect instanceof HTMLSelectElement) || !(driverSelect instanceof HTMLSelectElement)) {
+        return;
+    }
+
+    const filterDriversByCompany = () => {
+        for (const option of driverSelect.options) {
+            if (!option.value) {
+                continue;
+            }
+
+            const belongsToSelectedCompany = option.dataset.driverCompany === companySelect.value;
+
+            option.hidden = !belongsToSelectedCompany;
+            option.disabled = !belongsToSelectedCompany;
+
+            if (!belongsToSelectedCompany && option.selected) {
+                driverSelect.value = '';
+            }
+        }
+    };
+
+    companySelect.addEventListener('change', filterDriversByCompany);
+    filterDriversByCompany();
+});
+
 const passwordToggle = document.querySelector('[data-toggle-password]');
 
 passwordToggle?.addEventListener('click', () => {

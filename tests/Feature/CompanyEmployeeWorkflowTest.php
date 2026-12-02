@@ -7,6 +7,7 @@ use App\Models\CompanyDocument;
 use App\Models\CompanyEmployee;
 use App\Models\CompanyEmployeeDocument;
 use App\Models\CompanyEmployeeDocumentVersion;
+use App\Models\CompanyMachinery;
 use App\Models\Document;
 use App\Models\Permission;
 use App\Models\Role;
@@ -155,6 +156,107 @@ class CompanyEmployeeWorkflowTest extends TestCase
             ->assertOk()
             ->assertSee('data-profile-photo-placeholder', false);
         $this->get(route('prestataire.employees.photo', $employee))->assertNotFound();
+    }
+
+    public function test_prestataire_sees_all_assigned_machinery_for_each_driver_and_updates_after_unassignment(): void
+    {
+        $prestataire = $this->makePrestataire('Prestataire chauffeurs équipe');
+        $otherPrestataire = $this->makePrestataire('Prestataire chauffeur externe équipe');
+        $company = $this->makeCompany($prestataire, 'Entreprise chauffeurs équipe');
+        $otherCompany = $this->makeCompany($prestataire, 'Autre entreprise de la même société');
+        $foreignCompany = $this->makeCompany($otherPrestataire, 'Entreprise externe chauffeur');
+        $driver = $this->createEmployee($prestataire, $company, [
+            'first_name' => 'Nadia',
+            'last_name' => 'Amrani',
+            'position' => 'Conductrice',
+        ]);
+        $unassignedEmployee = $this->createEmployee($prestataire, $company, [
+            'first_name' => 'Yassine',
+            'last_name' => 'Bennani',
+            'position' => 'Mécanicien',
+        ]);
+        $otherCompanyEmployee = $this->createEmployee($prestataire, $otherCompany, [
+            'first_name' => 'Conducteur',
+            'last_name' => 'Autre entreprise',
+        ]);
+        $foreignEmployee = $this->createEmployee($otherPrestataire, $foreignCompany, [
+            'first_name' => 'Conducteur',
+            'last_name' => 'Prestataire externe',
+        ]);
+
+        $firstMachinery = $company->machinery()->create([
+            'designation' => 'Nacelle Alpha',
+            'category' => 'Levage',
+            'driver_id' => $driver->getKey(),
+        ]);
+        $secondMachinery = $company->machinery()->create([
+            'designation' => 'Camion Beta',
+            'category' => 'Transport',
+            'driver_id' => $driver->getKey(),
+        ]);
+        $otherCompany->machinery()->create([
+            'designation' => 'Engin autre entreprise',
+            'category' => 'Transport',
+            'driver_id' => $otherCompanyEmployee->getKey(),
+        ]);
+        $foreignCompany->machinery()->create([
+            'designation' => 'Engin autre Prestataire',
+            'category' => 'Transport',
+            'driver_id' => $foreignEmployee->getKey(),
+        ]);
+
+        $this->actingAs($prestataire)
+            ->get(route('prestataire.employees.index'))
+            ->assertOk()
+            ->assertSee('Chauffeur')
+            ->assertSee('Nacelle Alpha')
+            ->assertSee('Camion Beta')
+            ->assertDontSee('Engin autre Prestataire');
+        $this->get(route('prestataire.employees.show', $driver))
+            ->assertOk()
+            ->assertSee('Engins conduits')
+            ->assertSee('Nacelle Alpha')
+            ->assertSee('Camion Beta')
+            ->assertSee('Conductrice')
+            ->assertDontSee('Engin autre entreprise')
+            ->assertDontSee('Engin autre Prestataire');
+        $this->get(route('prestataire.employees.show', $unassignedEmployee))
+            ->assertOk()
+            ->assertSee('Aucun engin associé.')
+            ->assertDontSee('Chauffeur');
+
+        $this->put(route('prestataire.machinery.update', $firstMachinery), [
+            'designation' => 'Nacelle Alpha',
+            'category' => 'Levage',
+            'driver_id' => '',
+        ])->assertRedirect(route('prestataire.machinery.show', $firstMachinery));
+        $this->get(route('prestataire.employees.show', $driver))
+            ->assertOk()
+            ->assertDontSee('Nacelle Alpha')
+            ->assertSee('Camion Beta');
+
+        $this->put(route('prestataire.machinery.update', $secondMachinery), [
+            'designation' => 'Camion Beta',
+            'category' => 'Transport',
+            'driver_id' => '',
+        ])->assertRedirect(route('prestataire.machinery.show', $secondMachinery));
+        $teamResponse = $this->get(route('prestataire.employees.index'))->assertOk();
+        $teamHtml = $teamResponse->getContent();
+        $employeeLink = 'data-navigate-to="'.route('prestataire.employees.show', $driver).'"';
+        $employeeLinkPosition = strpos($teamHtml, $employeeLink);
+        $this->assertNotFalse($employeeLinkPosition);
+        $employeeRowStart = strrpos(substr($teamHtml, 0, $employeeLinkPosition), '<tr');
+        $employeeRowEnd = strpos($teamHtml, '</tr>', $employeeRowStart);
+        $this->assertNotFalse($employeeRowStart);
+        $this->assertNotFalse($employeeRowEnd);
+        $this->assertStringNotContainsString(
+            'Chauffeur',
+            substr($teamHtml, $employeeRowStart, $employeeRowEnd - $employeeRowStart),
+        );
+        $this->get(route('prestataire.employees.show', $driver))
+            ->assertOk()
+            ->assertSee('Aucun engin associé.')
+            ->assertSee('Conductrice');
     }
 
     public function test_prestataire_can_replace_and_remove_an_employee_photo_without_deleting_a_shared_file(): void
@@ -1198,6 +1300,90 @@ class CompanyEmployeeWorkflowTest extends TestCase
             $assignedEmployee->documents()->firstOrFail(),
         ]))
             ->assertForbidden();
+    }
+
+    public function test_manager_sees_only_accessible_non_draft_machinery_for_drivers_with_machinery_permission(): void
+    {
+        $manager = $this->makeManager('Gestionnaire chauffeurs équipe', ['employees.view', 'machinery.view']);
+        $managerWithoutMachineryPermission = $this->makeManager(
+            'Gestionnaire équipe sans accès engins',
+            ['employees.view'],
+        );
+        $prestataire = $this->makePrestataire('Prestataire chauffeur du gestionnaire');
+        $foreignPrestataire = $this->makePrestataire('Prestataire non affecté pour les chauffeurs');
+        $this->assignPrestataireToManager($manager, $prestataire);
+        $this->assignPrestataireToManager($managerWithoutMachineryPermission, $prestataire);
+        $company = $this->makeCompany($prestataire, 'Entreprise chauffeur du gestionnaire', Company::STATUS_VALIDATED);
+        $foreignCompany = $this->makeCompany($foreignPrestataire, 'Entreprise chauffeur interdite', Company::STATUS_VALIDATED);
+        $employee = $this->createEmployee($prestataire, $company, [
+            'first_name' => 'Imane',
+            'last_name' => 'Berrada',
+            'position' => 'Conductrice',
+        ]);
+        $employee->update(['status' => CompanyEmployee::STATUS_PENDING]);
+        $otherCompanyEmployee = $this->createEmployee($prestataire, $this->makeCompany(
+            $prestataire,
+            'Autre entreprise du gestionnaire',
+            Company::STATUS_VALIDATED,
+        ), [
+            'first_name' => 'Conducteur',
+            'last_name' => 'Autre entreprise',
+        ]);
+        $machinery = $company->machinery()->create([
+            'designation' => 'Engin affecté visible',
+            'category' => 'Transport',
+            'driver_id' => $employee->getKey(),
+            'status' => CompanyMachinery::STATUS_PENDING,
+        ]);
+        $foreignCompany->machinery()->create([
+            'designation' => 'Engin Prestataire non affecté',
+            'category' => 'Transport',
+            'driver_id' => $this->createEmployee($foreignPrestataire, $foreignCompany, [
+                'first_name' => 'Chauffeur',
+                'last_name' => 'Prestataire externe',
+            ])->getKey(),
+            'status' => CompanyMachinery::STATUS_PENDING,
+        ]);
+        $otherCompanyEmployee->company->machinery()->create([
+            'designation' => 'Engin autre entreprise affectée',
+            'category' => 'Transport',
+            'driver_id' => $otherCompanyEmployee->getKey(),
+            'status' => CompanyMachinery::STATUS_PENDING,
+        ]);
+
+        $this->actingAs($manager)
+            ->get(route('gestionnaire.employees.index'))
+            ->assertOk()
+            ->assertSee('Chauffeur')
+            ->assertSee('Engin affecté visible')
+            ->assertDontSee('Engin Prestataire non affecté')
+            ->assertDontSee('Engin autre entreprise affectée');
+        $this->get(route('gestionnaire.employees.show', $employee))
+            ->assertOk()
+            ->assertSee('Engins conduits')
+            ->assertSee('Engin affecté visible')
+            ->assertDontSee('Engin Prestataire non affecté')
+            ->assertDontSee('Engin autre entreprise affectée');
+
+        $draftMachinery = $company->machinery()->create([
+            'designation' => 'Engin brouillon masqué',
+            'category' => 'Transport',
+            'driver_id' => $employee->getKey(),
+            'status' => CompanyMachinery::STATUS_DRAFT,
+        ]);
+        $this->get(route('gestionnaire.employees.show', $employee))
+            ->assertOk()
+            ->assertDontSee('Engin brouillon masqué');
+
+        $this->actingAs($managerWithoutMachineryPermission)
+            ->get(route('gestionnaire.employees.show', $employee))
+            ->assertOk()
+            ->assertDontSee('Chauffeur')
+            ->assertDontSee('Engin affecté visible')
+            ->assertDontSee('Engins conduits');
+
+        $this->assertSame(CompanyMachinery::STATUS_DRAFT, $draftMachinery->fresh()->status);
+        $this->assertSame($employee->getKey(), $machinery->fresh()->driver_id);
     }
 
     public function test_legacy_access_team_data_remains_for_security_review_but_provider_routes_are_removed(): void

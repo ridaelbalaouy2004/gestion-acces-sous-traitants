@@ -102,6 +102,7 @@ class DelegatedDossierManagementTest extends TestCase
             'category' => 'Manutention',
             'status' => CompanyMachinery::STATUS_DRAFT,
         ]);
+        $machinery->update(['driver_id' => $employee->getKey()]);
         $tooling = $company->toolings()->create([
             'designation' => 'Clé dynamométrique',
             'category' => 'Mesure',
@@ -146,6 +147,12 @@ class DelegatedDossierManagementTest extends TestCase
                 ->assertSee($pageTitle)
                 ->assertSee('href="'.$companyDetailsUrl.'"', false);
         }
+
+        $this->get(route('gestionnaire.delegated.machinery.edit', [$prestataire, $machinery]))
+            ->assertOk()
+            ->assertSee('value="'.$employee->getKey().'"', false)
+            ->assertSee('data-driver-company="'.$company->getKey().'"', false)
+            ->assertSee('selected', false);
 
         $this->get(route('gestionnaire.delegated.employees.create', [
             'prestataire' => $prestataire,
@@ -604,10 +611,35 @@ class DelegatedDossierManagementTest extends TestCase
         $manager = $this->primaryManager();
         $prestataire = $this->userWithRole('prestataire');
         $company = $this->company($prestataire, 'Entreprise matériel délégué');
+        $driver = $company->employees()->create([
+            'first_name' => 'Nour',
+            'last_name' => 'El Fassi',
+        ]);
+        $otherPrestataire = $this->userWithRole('prestataire');
+        $foreignDriver = $this->company($otherPrestataire, 'Entreprise chauffeur inaccessible')
+            ->employees()
+            ->create([
+                'first_name' => 'Chauffeur externe',
+                'last_name' => 'Inaccessible',
+            ]);
+
+        $this->actingAs($manager)
+            ->from(route('gestionnaire.delegated.machinery.create', [
+                'prestataire' => $prestataire,
+                'company_id' => $company->getKey(),
+            ]))
+            ->post(route('gestionnaire.delegated.machinery.store', $prestataire), [
+                'company_id' => $company->getKey(),
+                'driver_id' => $foreignDriver->getKey(),
+                'designation' => 'Engin chauffeur interdit',
+                'category' => 'Transport',
+            ])
+            ->assertSessionHasErrors('driver_id');
 
         $this->actingAs($manager)
             ->post(route('gestionnaire.delegated.machinery.store', $prestataire), [
                 'company_id' => $company->getKey(),
+                'driver_id' => $driver->getKey(),
                 'designation' => 'Pelle déléguée',
                 'category' => 'Terrassement',
             ])
@@ -626,6 +658,7 @@ class DelegatedDossierManagementTest extends TestCase
         $tooling = CompanyTooling::query()->where('designation', 'Clé déléguée')->sole();
 
         $this->assertSame($company->getKey(), $machinery->company_id);
+        $this->assertSame($driver->getKey(), $machinery->driver_id);
         $this->assertSame($company->getKey(), $tooling->company_id);
         $this->assertSame(CompanyMachinery::STATUS_DRAFT, $machinery->status);
         $this->assertSame(CompanyTooling::STATUS_DRAFT, $tooling->status);
@@ -639,6 +672,9 @@ class DelegatedDossierManagementTest extends TestCase
             'user_id' => $manager->getKey(),
             'action' => 'created',
         ]);
+        $this->get(route('gestionnaire.delegated.companies.show', [$prestataire, $company]))
+            ->assertOk()
+            ->assertSee('Chauffeur : Nour El Fassi');
     }
 
     public function test_primary_manager_can_update_rejected_employee_machinery_and_tooling_records(): void
@@ -677,6 +713,7 @@ class DelegatedDossierManagementTest extends TestCase
         $this->put(route('gestionnaire.delegated.machinery.update', [$prestataire, $machinery]), [
             'designation' => 'Après engin',
             'category' => 'Levage',
+            'driver_id' => $employee->getKey(),
         ])->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
         $this->put(route('gestionnaire.delegated.toolings.update', [$prestataire, $tooling]), [
             'designation' => 'Après outillage',
@@ -699,6 +736,7 @@ class DelegatedDossierManagementTest extends TestCase
                 'action' => 'updated',
             ]);
         }
+        $this->assertSame($employee->getKey(), $machinery->fresh()->driver_id);
     }
 
     public function test_primary_manager_can_validate_a_self_uploaded_company_document_from_the_standard_workspace(): void

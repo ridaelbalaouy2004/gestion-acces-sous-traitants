@@ -38,10 +38,15 @@ class CompanyMachineryWorkflowTest extends TestCase
         $firstCompany = $this->makeCompany($provider, 'Entreprise Alpha');
         $secondCompany = $this->makeCompany($provider, 'Entreprise Beta');
         $foreignCompany = $this->makeCompany($otherProvider, 'Entreprise privée');
+        $driver = $firstCompany->employees()->create([
+            'first_name' => 'Nadia',
+            'last_name' => 'Amrani',
+        ]);
 
         $this->actingAs($provider)
             ->post(route('prestataire.machinery.store'), [
                 'company_id' => $firstCompany->getKey(),
+                'driver_id' => $driver->getKey(),
                 'designation' => 'Pelle hydraulique',
                 'category' => 'Terrassement',
                 'serial_number' => 'SERIE-001',
@@ -55,6 +60,8 @@ class CompanyMachineryWorkflowTest extends TestCase
             'category' => 'Levage',
         ])->assertRedirect();
         $secondMachine = CompanyMachinery::query()->where('company_id', $secondCompany->getKey())->sole();
+        $this->assertSame($driver->getKey(), $firstMachine->driver_id);
+        $this->assertNull($secondMachine->driver_id);
 
         $this->post(route('prestataire.machinery.store'), [
             'company_id' => $foreignCompany->getKey(),
@@ -65,9 +72,15 @@ class CompanyMachineryWorkflowTest extends TestCase
         $this->get(route('prestataire.machinery.index', ['company_id' => $firstCompany->getKey()]))
             ->assertOk()
             ->assertSee('Pelle hydraulique')
+            ->assertSee('Nadia Amrani')
             ->assertSee('data-navigate-to="'.route('prestataire.machinery.show', $firstMachine).'"', false)
             ->assertDontSee('Grue mobile');
-        $this->get(route('prestataire.machinery.show', $secondMachine))->assertOk();
+        $this->get(route('prestataire.machinery.show', $firstMachine))
+            ->assertOk()
+            ->assertSee('Nadia Amrani');
+        $this->get(route('prestataire.machinery.show', $secondMachine))
+            ->assertOk()
+            ->assertSee('Aucun chauffeur assigné');
         $this->get(route('prestataire.machinery.show', $this->makeMachinery($foreignCompany, 'Engin étranger')))
             ->assertNotFound();
 
@@ -78,6 +91,95 @@ class CompanyMachineryWorkflowTest extends TestCase
             'company_machinery_id' => $firstMachine->getKey(),
             'action' => 'created',
         ]);
+    }
+
+    public function test_provider_can_change_and_clear_a_driver_but_cannot_assign_an_employee_from_another_company(): void
+    {
+        $provider = $this->makeProvider('Prestataire chauffeurs');
+        $otherProvider = $this->makeProvider('Prestataire autre chauffeurs');
+        $company = $this->makeCompany($provider, 'Entreprise chauffeurs');
+        $otherCompany = $this->makeCompany($provider, 'Autre entreprise chauffeurs');
+        $foreignCompany = $this->makeCompany($otherProvider, 'Entreprise chauffeur externe');
+        $firstDriver = $company->employees()->create([
+            'first_name' => 'Amina',
+            'last_name' => 'El Idrissi',
+        ]);
+        $secondDriver = $company->employees()->create([
+            'first_name' => 'Youssef',
+            'last_name' => 'Bennani',
+        ]);
+        $otherCompanyEmployee = $otherCompany->employees()->create([
+            'first_name' => 'Employée',
+            'last_name' => 'Autre entreprise',
+        ]);
+        $foreignEmployee = $foreignCompany->employees()->create([
+            'first_name' => 'Employé',
+            'last_name' => 'Prestataire externe',
+        ]);
+        $machinery = $this->makeMachinery($company, 'Engin avec chauffeur');
+        $machinery->update(['driver_id' => $firstDriver->getKey()]);
+
+        $this->actingAs($provider)
+            ->get(route('prestataire.machinery.create'))
+            ->assertOk()
+            ->assertSee('Chauffeur (optionnel)')
+            ->assertSee('Aucun chauffeur')
+            ->assertSee('data-machinery-company-select', false);
+        $this->get(route('prestataire.machinery.edit', $machinery))
+            ->assertOk()
+            ->assertSee('value="'.$firstDriver->getKey().'"', false)
+            ->assertSee('Amina El Idrissi')
+            ->assertDontSee('Prestataire externe');
+
+        $this->from(route('prestataire.machinery.edit', $machinery))
+            ->put(route('prestataire.machinery.update', $machinery), [
+                'designation' => $machinery->designation,
+                'category' => $machinery->category,
+                'driver_id' => $firstDriver->getKey(),
+            ])
+            ->assertRedirect(route('prestataire.machinery.show', $machinery));
+        $this->assertSame($firstDriver->getKey(), $machinery->fresh()->driver_id);
+
+        $this->put(route('prestataire.machinery.update', $machinery), [
+            'designation' => $machinery->designation,
+            'category' => $machinery->category,
+            'driver_id' => $secondDriver->getKey(),
+        ])->assertRedirect(route('prestataire.machinery.show', $machinery));
+        $this->assertSame($secondDriver->getKey(), $machinery->fresh()->driver_id);
+
+        foreach ([$otherCompanyEmployee, $foreignEmployee] as $unauthorizedEmployee) {
+            $this->from(route('prestataire.machinery.edit', $machinery))
+                ->put(route('prestataire.machinery.update', $machinery), [
+                    'designation' => $machinery->designation,
+                    'category' => $machinery->category,
+                    'driver_id' => $unauthorizedEmployee->getKey(),
+                ])
+                ->assertRedirect(route('prestataire.machinery.edit', $machinery))
+                ->assertSessionHasErrors('driver_id')
+                ->assertSessionHasInput('driver_id', $unauthorizedEmployee->getKey());
+            $this->assertSame($secondDriver->getKey(), $machinery->fresh()->driver_id);
+        }
+
+        $this->from(route('prestataire.machinery.edit', $machinery))
+            ->put(route('prestataire.machinery.update', $machinery), [
+                'designation' => $machinery->designation,
+                'category' => $machinery->category,
+                'driver_id' => 99999999,
+            ])
+            ->assertSessionHasErrors('driver_id');
+        $this->assertSame($secondDriver->getKey(), $machinery->fresh()->driver_id);
+
+        $this->put(route('prestataire.machinery.update', $machinery), [
+            'designation' => $machinery->designation,
+            'category' => $machinery->category,
+            'driver_id' => '',
+        ])->assertRedirect(route('prestataire.machinery.show', $machinery));
+        $this->assertNull($machinery->fresh()->driver_id);
+
+        $machinery->update(['driver_id' => $secondDriver->getKey()]);
+        $secondDriver->delete();
+        $this->assertNull($machinery->fresh()->driver_id);
+        $this->assertNull($machinery->fresh()->driver);
     }
 
     public function test_provider_can_create_machinery_with_a_private_photo_visible_in_its_table_cell_and_detail(): void
@@ -119,7 +221,7 @@ class CompanyMachineryWorkflowTest extends TestCase
             $machineryCell,
         );
 
-        $this->assertSame(6, substr_count($listHtml, '<th class='));
+        $this->assertSame(7, substr_count($listHtml, '<th class='));
         $this->assertSame(1, $cellMatch);
         $this->assertStringContainsString('gap-3', $machineryCell[1]);
         $this->assertStringContainsString('src="'.$photoUrl.'"', $machineryCell[1]);
@@ -564,6 +666,66 @@ class CompanyMachineryWorkflowTest extends TestCase
         $this->actingAs($manager)
             ->post(route('gestionnaire.machinery.approve', $machinery))
             ->assertForbidden();
+    }
+
+    public function test_manager_with_machinery_update_permission_can_assign_and_view_a_same_company_driver(): void
+    {
+        $provider = $this->makeProvider('Prestataire chauffeur gestionnaire');
+        $manager = $this->makeManager('Gestionnaire chauffeur engin', ['machinery.view', 'machinery.update']);
+        $readOnlyManager = $this->makeManager('Gestionnaire chauffeur lecture', ['machinery.view']);
+        $this->assign($manager, $provider);
+        $this->assign($readOnlyManager, $provider);
+        $company = $this->makeCompany($provider, 'Entreprise chauffeur gestionnaire');
+        $foreignProvider = $this->makeProvider('Prestataire chauffeur externe au gestionnaire');
+        $foreignEmployee = $this->makeCompany($foreignProvider, 'Entreprise chauffeur externe')
+            ->employees()
+            ->create([
+                'first_name' => 'Chauffeur',
+                'last_name' => 'Interdit',
+            ]);
+        $driver = $company->employees()->create([
+            'first_name' => 'Karim',
+            'last_name' => 'Berrada',
+        ]);
+        $machinery = $this->makeMachinery($company, 'Engin gestionnaire');
+        $machinery->update(['status' => CompanyMachinery::STATUS_PENDING]);
+
+        $this->actingAs($manager)
+            ->get(route('gestionnaire.machinery.show', $machinery))
+            ->assertOk()
+            ->assertSee('Chauffeur (optionnel)')
+            ->assertSee('Karim Berrada')
+            ->assertDontSee('Chauffeur Interdit');
+        $this->from(route('gestionnaire.machinery.show', $machinery))
+            ->put(route('gestionnaire.machinery.update', $machinery), [
+                'designation' => $machinery->designation,
+                'category' => $machinery->category,
+                'driver_id' => $foreignEmployee->getKey(),
+            ])
+            ->assertSessionHasErrors('driver_id');
+        $this->assertNull($machinery->fresh()->driver_id);
+        $this->put(route('gestionnaire.machinery.update', $machinery), [
+            'designation' => $machinery->designation,
+            'category' => $machinery->category,
+            'driver_id' => $driver->getKey(),
+        ])->assertRedirect(route('gestionnaire.machinery.show', $machinery));
+        $this->assertSame($driver->getKey(), $machinery->fresh()->driver_id);
+
+        $this->get(route('gestionnaire.machinery.index'))
+            ->assertOk()
+            ->assertSee('Karim Berrada');
+        $this->get(route('gestionnaire.machinery.show', $machinery))
+            ->assertOk()
+            ->assertSee('Karim Berrada');
+
+        $this->actingAs($readOnlyManager)
+            ->put(route('gestionnaire.machinery.update', $machinery), [
+                'designation' => $machinery->designation,
+                'category' => $machinery->category,
+                'driver_id' => '',
+            ])
+            ->assertForbidden();
+        $this->assertSame($driver->getKey(), $machinery->fresh()->driver_id);
     }
 
     public function test_manager_rejection_requires_a_reason_and_provider_can_resubmit(): void

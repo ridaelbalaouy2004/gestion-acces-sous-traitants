@@ -6,6 +6,7 @@ use App\DocumentWorkflowStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
 use App\Models\Company;
+use App\Models\CompanyEmployee;
 use App\Models\CompanyMachinery;
 use App\Models\CompanyMachineryDocument;
 use App\Models\CompanyMachineryDocumentVersion;
@@ -58,7 +59,7 @@ class CompanyMachineryController extends Controller
             ->count();
 
         $machineryQuery
-            ->with(['company:id,name,prestataire_id', 'company.prestataire:id,name'])
+            ->with(['company:id,name,prestataire_id', 'company.prestataire:id,name', 'driver:id,first_name,last_name'])
             ->when(isset($filters['prestataire_id']), function (Builder $query) use ($filters): void {
                 $query->whereHas('company', fn (Builder $companyQuery) => $companyQuery
                     ->where('prestataire_id', $filters['prestataire_id']));
@@ -105,6 +106,7 @@ class CompanyMachineryController extends Controller
         $machinery->load([
             'company:id,name,prestataire_id,status',
             'company.prestataire:id,name',
+            'driver:id,first_name,last_name',
             'documents' => fn (Relation $query) => $query->visibleToManager(),
             'documents.versions.uploadedBy:id,name',
             'documents.validatedBy:id,name',
@@ -119,6 +121,11 @@ class CompanyMachineryController extends Controller
 
         return $this->page('gestionnaire.machinery.show', [
             'machinery' => $machinery,
+            'employees' => CompanyEmployee::query()
+                ->where('company_id', $machinery->company_id)
+                ->orderBy('last_name')
+                ->orderBy('first_name')
+                ->get(['id', 'company_id', 'first_name', 'last_name']),
         ]);
     }
 
@@ -133,8 +140,10 @@ class CompanyMachineryController extends Controller
     {
         $machinery = $this->accessibleSubmittedMachinery($request, $machinery);
         $manager = $this->currentManager($request);
-        $validated = $request->validate($this->machineryInputRules() + [
+        $validated = $request->validate($this->machineryInputRules((int) $machinery->company_id) + [
             'company_id' => ['prohibited'],
+        ], [
+            'driver_id.exists' => 'Le chauffeur sélectionné doit appartenir à la même entreprise que l’engin.',
         ]);
 
         DB::transaction(function () use ($machinery, $validated, $manager): void {
@@ -551,11 +560,16 @@ class CompanyMachineryController extends Controller
     }
 
     /**
-     * @return array<string, array<int, string>>
+     * @return array<string, array<int, mixed>>
      */
-    private function machineryInputRules(): array
+    private function machineryInputRules(int $companyId): array
     {
         return [
+            'driver_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('company_employees', 'id')->where('company_id', $companyId),
+            ],
             'designation' => ['required', 'string', 'max:150'],
             'category' => ['required', 'string', 'max:100'],
             'assignment' => ['nullable', 'string', 'max:255'],
@@ -575,6 +589,7 @@ class CompanyMachineryController extends Controller
     private function machineryAttributes(array $validated): array
     {
         return [
+            'driver_id' => $validated['driver_id'] ?? null,
             'designation' => $validated['designation'],
             'category' => $validated['category'],
             'assignment' => $validated['assignment'] ?? null,

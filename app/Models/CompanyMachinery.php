@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
     'company_id',
+    'driver_id',
     'designation',
     'photo_path',
     'category',
@@ -57,6 +58,11 @@ class CompanyMachinery extends Model
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    public function driver(): BelongsTo
+    {
+        return $this->belongsTo(CompanyEmployee::class, 'driver_id');
     }
 
     public function validatedBy(): BelongsTo

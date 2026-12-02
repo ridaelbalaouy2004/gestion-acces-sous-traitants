@@ -90,8 +90,12 @@
                                     aria-keyshortcuts="Enter Space"
                                     class="cursor-pointer transition-colors hover:bg-blue-50/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-blue-700"
                                 >
-                                    <td class="whitespace-nowrap px-5 py-4 text-sm">
-                                        <span class="font-semibold text-slate-800">{{ trim(($employee->first_name ?? '').' '.($employee->last_name ?? '')) ?: 'Informations à compléter' }}</span>
+                                <td class="px-5 py-4 text-sm">
+                                    <span class="font-semibold text-slate-800">{{ trim(($employee->first_name ?? '').' '.($employee->last_name ?? '')) ?: 'Informations à compléter' }}</span>
+                                    @if (auth()->user()->hasPermission('machinery.view') && $employee->drivenMachinery->isNotEmpty())
+                                        <span class="mt-1 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-800">Chauffeur</span>
+                                        <span class="mt-1 block max-w-64 whitespace-normal text-xs text-slate-500">{{ $employee->drivenMachinery->pluck('designation')->join(', ') }}</span>
+                                    @endif
                                     </td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm">@include('shared.company-employees.status', ['status' => $employee->status, 'managerCompaniesPageStyle' => true])</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $employee->company->prestataire->name }}</td>

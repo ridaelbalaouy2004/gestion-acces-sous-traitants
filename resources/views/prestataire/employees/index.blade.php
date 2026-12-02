@@ -96,7 +96,13 @@
                                                 'sizeClass' => 'size-11',
                                                 'fallbackOnError' => true,
                                             ])
-                                            <span class="shrink-0 whitespace-nowrap">{{ $employeeName }}</span>
+                                            <span class="min-w-0">
+                                                <span class="block shrink-0 whitespace-nowrap">{{ $employeeName }}</span>
+                                                @if ($employee->drivenMachinery->isNotEmpty())
+                                                    <span class="mt-1 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-800">Chauffeur</span>
+                                                    <span class="mt-1 block max-w-64 whitespace-normal text-xs font-normal text-slate-500">{{ $employee->drivenMachinery->pluck('designation')->join(', ') }}</span>
+                                                @endif
+                                            </span>
                                         </div>
                                     </td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $employee->company->name }}</td>

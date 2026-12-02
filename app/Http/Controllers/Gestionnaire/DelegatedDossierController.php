@@ -157,6 +157,8 @@ class DelegatedDossierController extends Controller
         $company->load([
             'documents.versions.uploadedBy:id,name',
             'employees.documents.versions.uploadedBy:id,name',
+            'employees.drivenMachinery:id,company_id,driver_id,designation',
+            'machinery.driver:id,first_name,last_name',
             'machinery.documents.versions.uploadedBy:id,name',
             'toolings.documents.versions.uploadedBy:id,name',
         ]);
@@ -465,10 +467,16 @@ class DelegatedDossierController extends Controller
         $companies = $prestataire->companies()->orderBy('name')->get(['id', 'name']);
         abort_if($companies->isEmpty(), 403, 'Créez d’abord une entreprise avant d’ajouter un engin.');
         $selectedCompany = $this->requestedCompany($request, $prestataire);
+        $employees = CompanyEmployee::query()
+            ->whereIn('company_id', $companies->modelKeys())
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->get(['id', 'company_id', 'first_name', 'last_name']);
 
         return view('prestataire.machinery.form', $this->managerViewData([
             'machinery' => null,
             'companies' => $companies,
+            'employees' => $employees,
             'pageTitle' => 'Ajouter un engin pour '.$prestataire->name,
             'formAction' => route('gestionnaire.delegated.machinery.store', $prestataire),
             'formCancelUrl' => $selectedCompany
@@ -488,6 +496,11 @@ class DelegatedDossierController extends Controller
         return view('prestataire.machinery.form', $this->managerViewData([
             'machinery' => $machinery,
             'companies' => collect([$machinery->company]),
+            'employees' => CompanyEmployee::query()
+                ->where('company_id', $machinery->company_id)
+                ->orderBy('last_name')
+                ->orderBy('first_name')
+                ->get(['id', 'company_id', 'first_name', 'last_name']),
             'pageTitle' => 'Modifier l’engin',
             'formAction' => route('gestionnaire.delegated.machinery.update', [$prestataire, $machinery]),
             'formCancelUrl' => $this->companyDetailsUrl($prestataire, $machinery),
@@ -506,7 +519,7 @@ class DelegatedDossierController extends Controller
                 'integer',
                 Rule::exists('companies', 'id')->where('prestataire_id', $prestataire->getKey()),
             ],
-            ...$this->machineryInputRules(),
+            ...$this->machineryInputRules((int) $request->input('company_id')),
         ], $this->machineryInputMessages());
         $photo = $validated['photo'] ?? null;
         unset($validated['photo']);
@@ -555,7 +568,10 @@ class DelegatedDossierController extends Controller
         $prestataire = $this->accessiblePrestataire($request, $prestataire);
         $machinery = $this->ownedMachinery($prestataire, $machinery);
         $this->ensureEditable($machinery);
-        $validated = $request->validate($this->machineryInputRules(), $this->machineryInputMessages());
+        $validated = $request->validate(
+            $this->machineryInputRules((int) $machinery->company_id),
+            $this->machineryInputMessages(),
+        );
         $photo = $validated['photo'] ?? null;
         unset($validated['photo']);
         $oldPhotoPath = $machinery->photo_path;
@@ -1398,9 +1414,14 @@ class DelegatedDossierController extends Controller
     /**
      * @return array<string, array<int, mixed>>
      */
-    private function machineryInputRules(): array
+    private function machineryInputRules(int $companyId): array
     {
         return [
+            'driver_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('company_employees', 'id')->where('company_id', $companyId),
+            ],
             'designation' => ['required', 'string', 'max:150'],
             'category' => ['required', 'string', 'max:100'],
             'assignment' => ['nullable', 'string', 'max:255'],
@@ -1426,6 +1447,7 @@ class DelegatedDossierController extends Controller
     private function machineryInputMessages(): array
     {
         return [
+            'driver_id.exists' => 'Le chauffeur sélectionné doit appartenir à la même entreprise que l’engin.',
             'photo.image' => 'La photo doit être une image valide.',
             'photo.mimes' => 'La photo doit être au format JPG, JPEG, PNG ou WEBP.',
             'photo.mimetypes' => 'Le type de fichier de la photo n’est pas autorisé.',
@@ -1515,6 +1537,7 @@ class DelegatedDossierController extends Controller
     private function machineryAttributes(array $validated): array
     {
         return [
+            'driver_id' => $validated['driver_id'] ?? null,
             'designation' => $validated['designation'],
             'category' => $validated['category'],
             'assignment' => $validated['assignment'] ?? null,

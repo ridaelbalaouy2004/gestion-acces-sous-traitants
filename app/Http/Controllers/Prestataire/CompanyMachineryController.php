@@ -6,6 +6,7 @@ use App\DocumentExpirationPolicy;
 use App\DocumentWorkflowStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
+use App\Models\CompanyEmployee;
 use App\Models\CompanyMachinery;
 use App\Models\CompanyMachineryDocument;
 use App\Models\CompanyMachineryDocumentVersion;
@@ -48,7 +49,7 @@ class CompanyMachineryController extends Controller
             ->count();
 
         $machineryQuery
-            ->with('company:id,name')
+            ->with(['company:id,name', 'driver:id,first_name,last_name'])
             ->when(isset($filters['company_id']), fn (Builder $query) => $query->where('company_id', $filters['company_id']))
             ->when(isset($filters['status']), fn (Builder $query) => $query->where('status', $filters['status']))
             ->when(isset($filters['category']) && $filters['category'] !== '', fn (Builder $query) => $query->where('category', $filters['category']))
@@ -88,6 +89,11 @@ class CompanyMachineryController extends Controller
         return $this->page('prestataire.machinery.form', [
             'machinery' => null,
             'companies' => $companies,
+            'employees' => CompanyEmployee::query()
+                ->whereIn('company_id', $companies->modelKeys())
+                ->orderBy('last_name')
+                ->orderBy('first_name')
+                ->get(['id', 'company_id', 'first_name', 'last_name']),
             'pageTitle' => 'Ajouter un engin',
         ]);
     }
@@ -101,7 +107,7 @@ class CompanyMachineryController extends Controller
                 'integer',
                 Rule::exists('companies', 'id')->where('prestataire_id', $prestataire->getKey()),
             ],
-            ...$this->machineryInputRules(),
+            ...$this->machineryInputRules((int) $request->input('company_id')),
         ], $this->machineryInputMessages());
         $photo = $validated['photo'] ?? null;
         unset($validated['photo']);
@@ -157,6 +163,7 @@ class CompanyMachineryController extends Controller
         $machinery = $this->ownedMachinery($request, $machinery);
         $machinery->load([
             'company:id,name,prestataire_id',
+            'driver:id,first_name,last_name',
             'documents.versions.uploadedBy:id,name',
             'documents.validatedBy:id,name',
             'history.user:id,name',
@@ -185,6 +192,11 @@ class CompanyMachineryController extends Controller
         return $this->page('prestataire.machinery.form', [
             'machinery' => $machinery,
             'companies' => collect([$machinery->company()->firstOrFail(['id', 'name'])]),
+            'employees' => CompanyEmployee::query()
+                ->where('company_id', $machinery->company_id)
+                ->orderBy('last_name')
+                ->orderBy('first_name')
+                ->get(['id', 'company_id', 'first_name', 'last_name']),
             'pageTitle' => 'Modifier un engin',
         ]);
     }
@@ -193,7 +205,7 @@ class CompanyMachineryController extends Controller
     {
         $machinery = $this->ownedMachinery($request, $machinery);
         abort_unless(in_array($machinery->status, [CompanyMachinery::STATUS_DRAFT, CompanyMachinery::STATUS_REJECTED], true), 403);
-        $validated = $request->validate($this->machineryInputRules() + [
+        $validated = $request->validate($this->machineryInputRules((int) $machinery->company_id) + [
             'company_id' => ['prohibited'],
             'remove_photo' => ['sometimes', 'accepted'],
         ], $this->machineryInputMessages());
@@ -598,11 +610,16 @@ class CompanyMachineryController extends Controller
     }
 
     /**
-     * @return array<string, array<int, string>>
+     * @return array<string, array<int, mixed>>
      */
-    private function machineryInputRules(): array
+    private function machineryInputRules(int $companyId): array
     {
         return [
+            'driver_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('company_employees', 'id')->where('company_id', $companyId),
+            ],
             'designation' => ['required', 'string', 'max:150'],
             'category' => ['required', 'string', 'max:100'],
             'assignment' => ['nullable', 'string', 'max:255'],
@@ -628,6 +645,7 @@ class CompanyMachineryController extends Controller
     private function machineryInputMessages(): array
     {
         return [
+            'driver_id.exists' => 'Le chauffeur sélectionné doit appartenir à la même entreprise que l’engin.',
             'photo.image' => 'La photo doit être une image valide.',
             'photo.mimes' => 'La photo doit être au format JPG, JPEG, PNG ou WEBP.',
             'photo.mimetypes' => 'Le type de fichier de la photo n’est pas autorisé.',
@@ -642,6 +660,7 @@ class CompanyMachineryController extends Controller
     private function machineryAttributes(array $validated): array
     {
         return [
+            'driver_id' => $validated['driver_id'] ?? null,
             'designation' => $validated['designation'],
             'category' => $validated['category'],
             'assignment' => $validated['assignment'] ?? null,

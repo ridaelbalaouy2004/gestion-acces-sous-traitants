@@ -63,6 +63,11 @@ class CompanyEmployee extends Model
         return $this->hasMany(CompanyEmployeeDocument::class)->orderBy('type');
     }
 
+    public function drivenMachinery(): HasMany
+    {
+        return $this->hasMany(CompanyMachinery::class, 'driver_id');
+    }
+
     public function trainings(): HasMany
     {
         return $this->hasMany(CompanyEmployeeTraining::class)->orderBy('training_date')->orderBy('id');

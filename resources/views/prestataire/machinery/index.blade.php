@@ -73,6 +73,7 @@
                                 <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Entreprise</th>
                                 <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Catégorie</th>
                                 <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">N° de série</th>
+                                <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Chauffeur</th>
                                 <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Statut</th>
                                 <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Action</th>
                             </tr>
@@ -100,6 +101,7 @@
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->company->name }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->category }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->serial_number ?: '—' }}</td>
+                                    <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->driver ? (trim(($machinery->driver->first_name ?? '').' '.($machinery->driver->last_name ?? '')) ?: 'Employé #'.$machinery->driver->id) : 'Aucun chauffeur assigné' }}</td>
                                     <td class="whitespace-nowrap px-5 py-4">@include('shared.company-machinery.status', ['status' => $machinery->status])</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-right"><a href="{{ route('prestataire.machinery.show', $machinery) }}" class="text-sm font-semibold text-blue-700 hover:text-blue-900">Consulter</a></td>
                                 </tr>

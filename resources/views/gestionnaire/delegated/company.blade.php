@@ -256,6 +256,10 @@
                                     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                                         <div class="min-w-0">
                                             <p class="mt-1 text-sm text-slate-500">{{ $employee->position ?: 'Fonction non renseignée' }}{{ $employee->cin ? ' · CIN '.$employee->cin : '' }}</p>
+                                            @if ($employee->drivenMachinery->isNotEmpty())
+                                                <span class="mt-1 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-800">Chauffeur</span>
+                                                <p class="mt-1 text-xs text-slate-500">Engins : {{ $employee->drivenMachinery->pluck('designation')->join(', ') }}</p>
+                                            @endif
                                             @if (filled($employee->locker_number))
                                                 <p class="mt-1 text-xs text-slate-500">Numéro de cadenas : {{ $employee->locker_number }}</p>
                                             @endif
@@ -337,6 +341,9 @@
                                                     @if ($machinery->registration_number) · Immatriculation : {{ $machinery->registration_number }} @endif
                                                 </p>
                                             @endif
+                                            <p class="mt-1 text-xs text-slate-500">
+                                                Chauffeur : {{ $machinery->driver ? (trim(($machinery->driver->first_name ?? '').' '.($machinery->driver->last_name ?? '')) ?: 'Employé #'.$machinery->driver->id) : 'Aucun chauffeur assigné' }}
+                                            </p>
                                             @if (filled($machinery->description))
                                                 <p class="mt-2 whitespace-pre-wrap break-words text-sm text-slate-600">{{ $machinery->description }}</p>
                                             @endif

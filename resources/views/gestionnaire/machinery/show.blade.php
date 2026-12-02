@@ -62,6 +62,16 @@
                             <input id="commissioned_at" name="commissioned_at" type="date" value="{{ old('commissioned_at', $machinery->commissioned_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                             @error('commissioned_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                         </div>
+                        <div>
+                            <label for="driver_id" class="mb-1.5 block text-sm font-semibold text-slate-700">Chauffeur (optionnel)</label>
+                            <select id="driver_id" name="driver_id" class="form-control min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900">
+                                <option value="">Aucun chauffeur</option>
+                                @foreach ($employees as $employee)
+                                    <option value="{{ $employee->id }}" @selected((string) old('driver_id', $machinery->driver_id) === (string) $employee->id)>{{ trim(($employee->first_name ?? '').' '.($employee->last_name ?? '')) ?: 'Employé #'.$employee->id }}</option>
+                                @endforeach
+                            </select>
+                            @error('driver_id')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                        </div>
                     </div>
                     <div>
                         <label for="description" class="mb-1.5 block text-sm font-semibold text-slate-700">Description</label>
@@ -76,6 +86,7 @@
                     <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Marque / modèle</dt><dd class="mt-1.5 text-sm text-slate-800">{{ collect([$machinery->brand, $machinery->model])->filter()->join(' ') ?: '—' }}</dd></div>
                     <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Numéro de série</dt><dd class="mt-1.5 text-sm text-slate-800">{{ $machinery->serial_number ?: '—' }}</dd></div>
                     <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Immatriculation</dt><dd class="mt-1.5 text-sm text-slate-800">{{ $machinery->registration_number ?: '—' }}</dd></div>
+                    <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Chauffeur</dt><dd class="mt-1.5 text-sm text-slate-800">{{ $machinery->driver ? (trim(($machinery->driver->first_name ?? '').' '.($machinery->driver->last_name ?? '')) ?: 'Employé #'.$machinery->driver->id) : 'Aucun chauffeur assigné' }}</dd></div>
                     <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Mise en service</dt><dd class="mt-1.5 text-sm text-slate-800">{{ $machinery->commissioned_at?->format('d/m/Y') ?? '—' }}</dd></div>
                     <div class="sm:col-span-2 lg:col-span-3"><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Description</dt><dd class="mt-1.5 whitespace-pre-line text-sm text-slate-800">{{ $machinery->description ?: '—' }}</dd></div>
                 </dl>
