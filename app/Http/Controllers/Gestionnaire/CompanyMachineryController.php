@@ -19,6 +19,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -140,7 +141,12 @@ class CompanyMachineryController extends Controller
     {
         $machinery = $this->accessibleSubmittedMachinery($request, $machinery);
         $manager = $this->currentManager($request);
-        $validated = $request->validate($this->machineryInputRules((int) $machinery->company_id) + [
+        $this->normalizeSerialNumber($request);
+        $validated = $request->validate($this->machineryInputRules(
+            (int) $machinery->company_id,
+            filled($machinery->serial_number),
+            $machinery->getKey(),
+        ) + [
             'company_id' => ['prohibited'],
         ], [
             'driver_id.exists' => 'Le chauffeur sélectionné doit appartenir à la même entreprise que l’engin.',
@@ -562,7 +568,7 @@ class CompanyMachineryController extends Controller
     /**
      * @return array<string, array<int, mixed>>
      */
-    private function machineryInputRules(int $companyId): array
+    private function machineryInputRules(int $companyId, bool $requireSerialNumber = false, ?int $ignoreId = null): array
     {
         return [
             'driver_id' => [
@@ -575,11 +581,24 @@ class CompanyMachineryController extends Controller
             'assignment' => ['nullable', 'string', 'max:255'],
             'brand' => ['nullable', 'string', 'max:100'],
             'model' => ['nullable', 'string', 'max:100'],
-            'serial_number' => ['nullable', 'string', 'max:100'],
+            'serial_number' => [
+                $requireSerialNumber ? 'required' : 'nullable',
+                'string',
+                'max:100',
+                Rule::unique('company_machinery', 'serial_number')->where('company_id', $companyId)->ignore($ignoreId),
+            ],
             'registration_number' => ['nullable', 'string', 'max:100'],
             'commissioned_at' => ['nullable', 'date'],
             'description' => ['nullable', 'string', 'max:5000'],
         ];
+    }
+
+    private function normalizeSerialNumber(Request $request): void
+    {
+        if ($request->has('serial_number')) {
+            $serialNumber = Str::upper(trim((string) $request->input('serial_number')));
+            $request->merge(['serial_number' => $serialNumber === '' ? null : $serialNumber]);
+        }
     }
 
     /**

@@ -81,6 +81,33 @@ class CompanyEmployeeWorkflowTest extends TestCase
         $this->assertSame(2, $firstCompany->employees()->count());
     }
 
+    public function test_new_employee_requires_and_normalizes_cin(): void
+    {
+        $prestataire = $this->makePrestataire('Prestataire CIN obligatoire');
+        $company = $this->makeCompany($prestataire, 'Entreprise CIN obligatoire');
+
+        $this->actingAs($prestataire)
+            ->post(route('prestataire.employees.store'), [
+                'company_id' => $company->getKey(),
+                'first_name' => 'Nadia',
+                'last_name' => 'Amrani',
+                'position' => 'Conductrice',
+                'cin' => '   ',
+            ])
+            ->assertSessionHasErrors('cin');
+
+        $this->post(route('prestataire.employees.store'), [
+            'company_id' => $company->getKey(),
+            'first_name' => 'Nadia',
+            'last_name' => 'Amrani',
+            'position' => 'Conductrice',
+            'cin' => ' ab12345 ',
+        ])->assertRedirect();
+
+        $employee = $company->employees()->sole();
+        $this->assertSame('AB12345', $employee->cin);
+    }
+
     public function test_prestataire_can_create_an_employee_with_a_private_photo_visible_in_the_team_and_employee_views(): void
     {
         $prestataire = $this->makePrestataire('Prestataire photo');
@@ -1441,6 +1468,7 @@ class CompanyEmployeeWorkflowTest extends TestCase
         $this->actingAs($prestataire)
             ->post(route('prestataire.employees.store'), [
                 'company_id' => $company->getKey(),
+                'cin' => 'TEST-CIN-'.CompanyEmployee::query()->count(),
                 ...$attributes,
             ])
             ->assertRedirect();

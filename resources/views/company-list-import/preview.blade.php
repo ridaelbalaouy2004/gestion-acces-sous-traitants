@@ -33,7 +33,7 @@
             <div>
                 <p class="text-sm font-medium text-slate-500">{{ $company->name }}</p>
                 <h1 class="mt-1 text-2xl font-bold tracking-tight text-slate-900">Aperçu de l’importation</h1>
-                <p class="mt-2 text-sm text-slate-600">Le fichier ne crée aucun enregistrement tant que vous n’avez pas confirmé l’importation.</p>
+                <p class="mt-2 text-sm text-slate-600">L’aperçu et la soumission ne créent ni ne modifient de données métier. L’importation aura lieu uniquement après validation du document par le Gestionnaire.</p>
             </div>
             <a href="{{ $cancelUrl }}" @class([
                 'inline-flex min-h-10 items-center justify-center rounded-xl border px-4 py-2 text-sm font-semibold transition',
@@ -42,9 +42,19 @@
             ])>Annuler</a>
         </div>
 
+        @if (session('status'))
+            <div role="status" class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+                {{ session('status') }}
+            </div>
+        @elseif ($isPrepared)
+            <div role="status" class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                La sélection est soumise et attend la validation du document par le Gestionnaire.
+            </div>
+        @endif
+
         @if ($errors->any())
             <div role="alert" class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
-                <p class="font-semibold">L’importation n’a pas pu être effectuée.</p>
+                <p class="font-semibold">La soumission n’a pas pu être enregistrée.</p>
                 <ul class="mt-2 list-inside list-disc space-y-1">
                     @foreach ($errors->all() as $error)
                         <li>{{ $error }}</li>
@@ -67,7 +77,7 @@
                 <p class="mt-1 text-sm font-medium text-slate-900">{{ $preview['total_rows'] }}</p>
             </div>
             <div>
-                <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Nouveaux enregistrements</p>
+                <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Enregistrements proposés</p>
                 <p class="mt-1 text-sm font-medium text-emerald-800">{{ $newRecordsLabel }}</p>
             </div>
             <div>
@@ -163,7 +173,7 @@
                         <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
                             <thead class="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
                                 <tr>
-                                    <th class="px-4 py-3">Importer</th>
+                                    <th class="px-4 py-3">Soumettre</th>
                                     <th class="px-4 py-3">Ligne</th>
                                     @foreach ($preview['headers'] as $header)
                                         <th class="max-w-56 px-4 py-3">{{ $header }}</th>
@@ -221,7 +231,7 @@
                         <button
                             type="submit"
                             name="action"
-                            value="import"
+                            value="submit"
                             @disabled($preview['valid_rows'] === 0 || $preview['mapping_errors'] !== [])
                             @class([
                                 'inline-flex min-h-10 items-center justify-center rounded-xl px-5 py-2 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600',
@@ -229,7 +239,7 @@
                                 'bg-blue-700 hover:bg-blue-800' => ! $isDelegated,
                             ])
                         >
-                            Confirmer et importer les lignes sélectionnées
+                            Soumettre les lignes sélectionnées au Gestionnaire
                         </button>
                     </div>
                 </section>

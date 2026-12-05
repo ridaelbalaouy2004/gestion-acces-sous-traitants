@@ -80,6 +80,11 @@ class Company extends Model
         return $this->hasMany(CompanyTooling::class);
     }
 
+    public function bulkEntryBatches(): HasMany
+    {
+        return $this->hasMany(CompanyBulkEntryBatch::class);
+    }
+
     public function reviewHistory(): HasMany
     {
         return $this->hasMany(CompanyReviewHistory::class)->orderByDesc('created_at');

@@ -101,13 +101,14 @@ class CompanyMachineryController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $prestataire = $this->currentPrestataire($request);
+        $this->normalizeSerialNumber($request);
         $validated = $request->validate([
             'company_id' => [
                 'required',
                 'integer',
                 Rule::exists('companies', 'id')->where('prestataire_id', $prestataire->getKey()),
             ],
-            ...$this->machineryInputRules((int) $request->input('company_id')),
+            ...$this->machineryInputRules((int) $request->input('company_id'), true),
         ], $this->machineryInputMessages());
         $photo = $validated['photo'] ?? null;
         unset($validated['photo']);
@@ -205,7 +206,12 @@ class CompanyMachineryController extends Controller
     {
         $machinery = $this->ownedMachinery($request, $machinery);
         abort_unless(in_array($machinery->status, [CompanyMachinery::STATUS_DRAFT, CompanyMachinery::STATUS_REJECTED], true), 403);
-        $validated = $request->validate($this->machineryInputRules((int) $machinery->company_id) + [
+        $this->normalizeSerialNumber($request);
+        $validated = $request->validate($this->machineryInputRules(
+            (int) $machinery->company_id,
+            filled($machinery->serial_number),
+            $machinery->getKey(),
+        ) + [
             'company_id' => ['prohibited'],
             'remove_photo' => ['sometimes', 'accepted'],
         ], $this->machineryInputMessages());
@@ -612,7 +618,7 @@ class CompanyMachineryController extends Controller
     /**
      * @return array<string, array<int, mixed>>
      */
-    private function machineryInputRules(int $companyId): array
+    private function machineryInputRules(int $companyId, bool $requireSerialNumber = false, ?int $ignoreId = null): array
     {
         return [
             'driver_id' => [
@@ -625,7 +631,12 @@ class CompanyMachineryController extends Controller
             'assignment' => ['nullable', 'string', 'max:255'],
             'brand' => ['nullable', 'string', 'max:100'],
             'model' => ['nullable', 'string', 'max:100'],
-            'serial_number' => ['nullable', 'string', 'max:100'],
+            'serial_number' => [
+                $requireSerialNumber ? 'required' : 'nullable',
+                'string',
+                'max:100',
+                Rule::unique('company_machinery', 'serial_number')->where('company_id', $companyId)->ignore($ignoreId),
+            ],
             'registration_number' => ['nullable', 'string', 'max:100'],
             'commissioned_at' => ['nullable', 'date'],
             'description' => ['nullable', 'string', 'max:5000'],
@@ -646,11 +657,20 @@ class CompanyMachineryController extends Controller
     {
         return [
             'driver_id.exists' => 'Le chauffeur sélectionné doit appartenir à la même entreprise que l’engin.',
+            'serial_number.unique' => 'Ce numéro de série est déjà utilisé dans cette entreprise.',
             'photo.image' => 'La photo doit être une image valide.',
             'photo.mimes' => 'La photo doit être au format JPG, JPEG, PNG ou WEBP.',
             'photo.mimetypes' => 'Le type de fichier de la photo n’est pas autorisé.',
             'photo.max' => 'La photo ne peut pas dépasser 5 Mo.',
         ];
+    }
+
+    private function normalizeSerialNumber(Request $request): void
+    {
+        if ($request->has('serial_number')) {
+            $serialNumber = Str::upper(trim((string) $request->input('serial_number')));
+            $request->merge(['serial_number' => $serialNumber === '' ? null : $serialNumber]);
+        }
     }
 
     /**

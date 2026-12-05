@@ -46,11 +46,12 @@ class CompanyListImportTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_provider_can_preview_and_import_employees_from_xlsx_only_after_confirmation(): void
+    public function test_provider_submission_does_not_import_employees_until_manager_approval(): void
     {
         Storage::fake('documents_private');
         $provider = $this->makeUserWithRole('prestataire', 'Prestataire import employés');
         $otherProvider = $this->makeUserWithRole('prestataire', 'Prestataire autre import employés');
+        $manager = $this->makeManagerForProvider($provider, 'Gestionnaire import employés');
         $company = $this->makeCompany($provider, 'Entreprise import employés');
         $otherCompany = $this->makeCompany($otherProvider, 'Entreprise extérieure');
         $this->makeEmployee($otherCompany, 'Meryem', 'Alaoui', 'AB10001', 'Technicienne');
@@ -103,15 +104,14 @@ class CompanyListImportTest extends TestCase
         Storage::disk('documents_private')->assertExists($document->file_path);
 
         $preview = $previewResponse->viewData('preview');
-        $this->post(route('prestataire.companies.documents.import-confirm', [$company, $document]), [
-            'action' => 'import',
-            'source_hash' => $preview['source_hash'],
-            'mapping' => $preview['mappings'],
-            'selected_rows' => [2, 3],
-        ])
-            ->assertOk()
-            ->assertViewIs('company-list-import.result')
-            ->assertSee('2 employés créés');
+        $this->submitImport($provider, $company, $document, $preview, [2, 3]);
+        $this->assertDatabaseCount('company_employees', 1);
+        $this->assertDatabaseMissing('company_employees', [
+            'company_id' => $company->getKey(),
+            'cin' => 'AB10001',
+        ]);
+
+        $this->approveImport($manager, $company, $document);
 
         $employees = CompanyEmployee::query()->where('company_id', $company->getKey())->orderBy('cin')->get();
         $this->assertCount(2, $employees);
@@ -123,7 +123,7 @@ class CompanyListImportTest extends TestCase
         $this->assertSame(count(CompanyEmployeeDocument::allTypes()) * 2, $company->employees()->withCount('documents')->get()->sum('documents_count'));
         $this->assertDatabaseHas('company_employee_histories', [
             'company_employee_id' => $employees[0]->getKey(),
-            'user_id' => $provider->getKey(),
+            'user_id' => $manager->getKey(),
             'action' => 'created',
         ]);
 
@@ -194,6 +194,7 @@ class CompanyListImportTest extends TestCase
     {
         Storage::fake('documents_private');
         $provider = $this->makeUserWithRole('prestataire', 'Prestataire import outillage');
+        $manager = $this->makeManagerForProvider($provider, 'Gestionnaire import outillage');
         $company = $this->makeCompany($provider, 'Entreprise import outillage');
         $existing = $company->toolings()->create([
             'designation' => 'Clé existante',
@@ -230,16 +231,9 @@ class CompanyListImportTest extends TestCase
         $this->assertDatabaseCount('company_toolings', 1);
         $preview = $previewResponse->viewData('preview');
 
-        $this->post(route('prestataire.companies.documents.import-confirm', [$company, $document]), [
-            'action' => 'import',
-            'source_hash' => $preview['source_hash'],
-            'mapping' => $preview['mappings'],
-            'selected_rows' => [2, 3],
-        ])
-            ->assertOk()
-            ->assertViewIs('company-list-import.result')
-            ->assertSee('2 outillages créés')
-            ->assertSee('1 doublon ignoré');
+        $this->submitImport($provider, $company, $document, $preview, [2, 3]);
+        $this->assertDatabaseCount('company_toolings', 1);
+        $this->approveImport($manager, $company, $document);
 
         $this->assertDatabaseCount('company_toolings', 3);
         $this->assertDatabaseHas('company_toolings', [
@@ -257,7 +251,7 @@ class CompanyListImportTest extends TestCase
             'serial_number' => 'SER-003',
         ]);
         $this->assertDatabaseHas('company_tooling_histories', [
-            'user_id' => $provider->getKey(),
+            'user_id' => $manager->getKey(),
             'action' => 'created',
         ]);
     }
@@ -266,6 +260,7 @@ class CompanyListImportTest extends TestCase
     {
         Storage::fake('documents_private');
         $provider = $this->makeUserWithRole('prestataire', 'Prestataire import matériel');
+        $manager = $this->makeManagerForProvider($provider, 'Gestionnaire import matériel');
         $company = $this->makeCompany($provider, 'Entreprise import matériel');
         $this->actingAs($provider)
             ->post(route('prestataire.companies.documents.store', [
@@ -290,15 +285,9 @@ class CompanyListImportTest extends TestCase
             && $preview['valid_rows'] === 1);
         $preview = $previewResponse->viewData('preview');
 
-        $this->post(route('prestataire.companies.documents.import-confirm', [$company, $document]), [
-            'action' => 'import',
-            'source_hash' => $preview['source_hash'],
-            'mapping' => $preview['mappings'],
-            'selected_rows' => [2],
-        ])
-            ->assertOk()
-            ->assertViewIs('company-list-import.result')
-            ->assertSee('1 équipement créé');
+        $this->submitImport($provider, $company, $document, $preview, [2]);
+        $this->assertDatabaseCount('company_machinery', 0);
+        $this->approveImport($manager, $company, $document);
 
         $machinery = CompanyMachinery::query()->where('company_id', $company->getKey())->sole();
         $this->assertSame('Compresseur', $machinery->designation);
@@ -307,15 +296,16 @@ class CompanyListImportTest extends TestCase
         $this->assertDatabaseCount('company_toolings', 0);
         $this->assertDatabaseHas('company_machinery_histories', [
             'company_machinery_id' => $machinery->getKey(),
-            'user_id' => $provider->getKey(),
+            'user_id' => $manager->getKey(),
             'action' => 'created',
         ]);
     }
 
-    public function test_invalid_employee_rows_are_reported_and_only_selected_valid_rows_are_imported(): void
+    public function test_invalid_employee_rows_are_reported_and_selected_valid_rows_wait_for_manager_approval(): void
     {
         Storage::fake('documents_private');
         $provider = $this->makeUserWithRole('prestataire', 'Prestataire lignes invalides');
+        $manager = $this->makeManagerForProvider($provider, 'Gestionnaire lignes invalides');
         $company = $this->makeCompany($provider, 'Entreprise lignes invalides');
         $this->actingAs($provider)
             ->post(route('prestataire.companies.documents.store', [
@@ -342,16 +332,10 @@ class CompanyListImportTest extends TestCase
         $this->assertDatabaseCount('company_employees', 0);
         $preview = $previewResponse->viewData('preview');
 
-        $this->post(route('prestataire.companies.documents.import-confirm', [$company, $document]), [
-            'action' => 'import',
-            'source_hash' => $preview['source_hash'],
-            'mapping' => $preview['mappings'],
-            'selected_rows' => [3],
-        ])
-            ->assertOk()
-            ->assertViewIs('company-list-import.result')
-            ->assertSee('1 employé créé')
-            ->assertSee('1 ligne rejetée');
+        $this->submitImport($provider, $company, $document, $preview, [3]);
+        $this->assertDatabaseCount('company_employees', 0);
+        $this->approveImport($manager, $company, $document);
+        $this->assertStringContainsString('Ligne Excel 2 : CIN obligatoire', (string) session('status'));
 
         $this->assertDatabaseCount('company_employees', 1);
         $this->assertDatabaseHas('company_employees', [
@@ -360,7 +344,7 @@ class CompanyListImportTest extends TestCase
         ]);
     }
 
-    public function test_primary_manager_can_import_for_an_assigned_provider_and_secondary_manager_cannot(): void
+    public function test_delegated_import_waits_for_document_approval_and_remains_provider_scoped(): void
     {
         Storage::fake('documents_private');
         $provider = $this->makeUserWithRole('prestataire', 'Prestataire gestion déléguée import');
@@ -372,11 +356,10 @@ class CompanyListImportTest extends TestCase
             ['El Fassi', 'Mina', 'JK65432', 'Technicienne'],
         ]);
 
-        $this->actingAs($manager)
-            ->post(route('gestionnaire.delegated.companies.documents.store', [
-                'prestataire' => $provider,
+        $this->actingAs($provider)
+            ->post(route('prestataire.companies.documents.store', [
                 'company' => $company,
-                'type' => CompanyDocument::TYPE_LISTE_PERSONNEL,
+                'documentType' => CompanyDocument::TYPE_LISTE_PERSONNEL,
             ]), ['document' => $upload])
             ->assertRedirect();
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
@@ -385,29 +368,39 @@ class CompanyListImportTest extends TestCase
             $company,
             $document,
         ]);
-        $previewResponse = $this->get($previewUrl)->assertOk();
+        $providerPreview = $this->actingAs($provider)
+            ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
+            ->assertOk();
+        $preview = $providerPreview->viewData('preview');
+        $previewResponse = $this->actingAs($manager)->get($previewUrl)->assertOk();
         $this->assertSame(
             $provider->getKey(),
             $previewResponse->viewData('delegatedPrestataire')->getKey(),
         );
-        $preview = $previewResponse->viewData('preview');
-
-        $resultResponse = $this->post(route('gestionnaire.delegated.companies.documents.import-confirm', [
+        $previewResponse->assertSee($document->file_name)->assertSee('Mina');
+        $delegatedShowUrl = route('gestionnaire.delegated.companies.show', [$provider, $company]);
+        $delegatedPreviewUrl = route('gestionnaire.delegated.companies.documents.import-preview', [
             $provider,
             $company,
             $document,
-        ]), [
-            'action' => 'import',
-            'source_hash' => $preview['source_hash'],
-            'mapping' => $preview['mappings'],
-            'selected_rows' => [2],
-        ])->assertOk()->assertViewIs('company-list-import.result');
-        $this->assertSame(
-            $provider->getKey(),
-            $resultResponse->viewData('delegatedPrestataire')->getKey(),
-        );
+        ]);
+        $this->actingAs($manager)
+            ->get($delegatedShowUrl)
+            ->assertOk()
+            ->assertSee($document->file_name)
+            ->assertSee($delegatedPreviewUrl, false)
+            ->assertSee(route('gestionnaire.companies.documents.download', [$company, $document]), false)
+            ->assertSee(route('gestionnaire.delegated.companies.documents.approve', [$provider, $company, $document]), false)
+            ->assertSee(route('gestionnaire.delegated.companies.documents.reject', [$provider, $company, $document]), false);
+        $this->submitImport($provider, $company, $document, $preview, [2]);
+        $this->assertDatabaseCount('company_employees', 0);
+        $this->approveImport($manager, $company, $document, $provider);
 
         $employee = CompanyEmployee::query()->where('company_id', $company->getKey())->sole();
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.companies.documents.approve', [$provider, $company, $document]))
+            ->assertConflict();
+        $this->assertDatabaseCount('company_employees', 1);
         $this->assertSame($provider->getKey(), $company->prestataire_id);
         $this->assertDatabaseHas('company_employee_histories', [
             'company_employee_id' => $employee->getKey(),
@@ -417,9 +410,10 @@ class CompanyListImportTest extends TestCase
         $this->actingAs($manager)
             ->get(route('gestionnaire.companies.show', $company))
             ->assertOk()
-            ->assertSee('Voir les données Excel');
+            ->assertSee('Consulter et gérer la liste Excel')
+            ->assertDontSee('Voir les données Excel');
         $this->actingAs($manager)
-            ->get(route('gestionnaire.companies.documents.imported-data', [$company, $document]))
+            ->get(route('gestionnaire.companies.documents.excel.show', [$company, $document]))
             ->assertOk()
             ->assertSee('El Fassi')
             ->assertSee('Mina')
@@ -447,8 +441,312 @@ class CompanyListImportTest extends TestCase
             ->get($delegatedDataUrl)
             ->assertForbidden();
         $this->actingAs($secondaryManager)
-            ->get(route('gestionnaire.companies.documents.imported-data', [$company, $document]))
+            ->get(route('gestionnaire.companies.documents.excel.show', [$company, $document]))
             ->assertForbidden();
+    }
+
+    public function test_delegated_manager_can_reject_provider_excel_without_importing_rows(): void
+    {
+        Storage::fake('documents_private');
+        $provider = $this->makeUserWithRole('prestataire', 'Prestataire rejet Excel délégué');
+        $manager = $this->makePrimaryManager('Gestionnaire rejet Excel délégué');
+        $manager->assignedPrestataires()->attach($provider, ['assigned_by' => $manager->getKey()]);
+        $company = $this->makeCompany($provider, 'Entreprise rejet Excel délégué');
+
+        $this->actingAs($provider)
+            ->post(route('prestataire.companies.documents.store', [
+                'company' => $company,
+                'documentType' => CompanyDocument::TYPE_LISTE_PERSONNEL,
+            ]), [
+                'document' => $this->spreadsheetUpload('personnel-rejet-delegue.xlsx', [
+                    ['Nom', 'Prénom', 'CIN', 'Poste'],
+                    ['El Amrani', 'Sara', 'CD85001', 'Technicienne'],
+                ]),
+            ])
+            ->assertRedirect();
+
+        $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $delegatedShowUrl = route('gestionnaire.delegated.companies.show', [$provider, $company]);
+        $delegatedPreviewUrl = route('gestionnaire.delegated.companies.documents.import-preview', [
+            $provider,
+            $company,
+            $document,
+        ]);
+        $this->actingAs($manager)
+            ->get($delegatedShowUrl)
+            ->assertOk()
+            ->assertSee($document->file_name)
+            ->assertSee($delegatedPreviewUrl, false)
+            ->assertSee(route('gestionnaire.delegated.companies.documents.approve', [$provider, $company, $document]), false)
+            ->assertSee(route('gestionnaire.delegated.companies.documents.reject', [$provider, $company, $document]), false);
+        $this->actingAs($manager)
+            ->get($delegatedPreviewUrl)
+            ->assertOk()
+            ->assertSee('Sara');
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.companies.documents.reject', [$provider, $company, $document]), [
+                'reason' => 'Le fichier Excel doit être corrigé.',
+            ])
+            ->assertRedirect($delegatedShowUrl);
+
+        $this->assertDatabaseCount('company_employees', 0);
+        $this->assertDatabaseHas('company_documents', [
+            'id' => $document->getKey(),
+            'status' => CompanyDocument::STATUS_REJECTED,
+            'rejection_reason' => 'Le fichier Excel doit être corrigé.',
+        ]);
+    }
+
+    public function test_invalid_excel_structure_cannot_be_submitted_or_imported_on_approval(): void
+    {
+        Storage::fake('documents_private');
+        $provider = $this->makeUserWithRole('prestataire', 'Prestataire Excel invalide');
+        $manager = $this->makeManagerForProvider($provider, 'Gestionnaire Excel invalide');
+        $company = $this->makeCompany($provider, 'Entreprise Excel invalide');
+
+        $this->actingAs($provider)
+            ->post(route('prestataire.companies.documents.store', [
+                'company' => $company,
+                'documentType' => CompanyDocument::TYPE_LISTE_PERSONNEL,
+            ]), [
+                'document' => $this->spreadsheetUpload('personnel-colonnes-manquantes.xlsx', [
+                    ['Nom', 'Prénom', 'Poste'],
+                    ['El Amrani', 'Sara', 'Technicienne'],
+                ]),
+            ])
+            ->assertRedirect();
+
+        $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $previewResponse = $this->actingAs($provider)
+            ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
+            ->assertOk();
+        $preview = $previewResponse->viewData('preview');
+
+        $this->actingAs($provider)
+            ->post(route('prestataire.companies.documents.import-confirm', [$company, $document]), [
+                'action' => 'submit',
+                'source_hash' => $preview['source_hash'],
+                'mapping' => $preview['mappings'],
+                'selected_rows' => [2],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasErrors('mapping');
+
+        $this->assertDatabaseCount('company_employees', 0);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertRedirect()
+            ->assertSessionHasErrors('import');
+
+        $this->assertDatabaseCount('company_employees', 0);
+        $this->assertDatabaseHas('company_documents', [
+            'id' => $document->getKey(),
+            'status' => CompanyDocument::STATUS_PENDING,
+            'validated_at' => null,
+        ]);
+    }
+
+    public function test_rejecting_a_submitted_excel_document_does_not_import_its_rows(): void
+    {
+        Storage::fake('documents_private');
+        $provider = $this->makeUserWithRole('prestataire', 'Prestataire rejet Excel');
+        $manager = $this->makeManagerForProvider($provider, 'Gestionnaire rejet Excel');
+        $company = $this->makeCompany($provider, 'Entreprise rejet Excel');
+        $this->actingAs($provider)
+            ->post(route('prestataire.companies.documents.store', [
+                'company' => $company,
+                'documentType' => CompanyDocument::TYPE_LISTE_PERSONNEL,
+            ]), [
+                'document' => $this->spreadsheetUpload('personnel-rejet.xlsx', [
+                    ['Nom', 'Prénom', 'CIN', 'Poste'],
+                    ['El Amrani', 'Sara', 'CD75001', 'Technicienne'],
+                ]),
+            ])
+            ->assertRedirect();
+
+        $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $preview = $this->actingAs($provider)
+            ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
+            ->assertOk()
+            ->viewData('preview');
+        $this->submitImport($provider, $company, $document, $preview, [2]);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.reject', [$company, $document]), [
+                'reason' => 'Le fichier doit être corrigé.',
+            ])
+            ->assertRedirect(route('gestionnaire.companies.show', $company));
+
+        $this->assertDatabaseCount('company_employees', 0);
+        $this->assertDatabaseHas('company_documents', [
+            'id' => $document->getKey(),
+            'status' => CompanyDocument::STATUS_REJECTED,
+            'rejection_reason' => 'Le fichier doit être corrigé.',
+        ]);
+    }
+
+    public function test_manager_approval_imports_a_version_once_and_a_replacement_skips_existing_rows(): void
+    {
+        Storage::fake('documents_private');
+        $provider = $this->makeUserWithRole('prestataire', 'Prestataire remplacement Excel');
+        $manager = $this->makeManagerForProvider($provider, 'Gestionnaire remplacement Excel');
+        $company = $this->makeCompany($provider, 'Entreprise remplacement Excel');
+        $uploadRoute = route('prestataire.companies.documents.store', [
+            'company' => $company,
+            'documentType' => CompanyDocument::TYPE_LISTE_PERSONNEL,
+        ]);
+
+        $this->actingAs($provider)
+            ->post($uploadRoute, [
+                'document' => $this->spreadsheetUpload('personnel-v1.xlsx', [
+                    ['Nom', 'Prénom', 'CIN', 'Poste'],
+                    ['El Amrani', 'Sara', 'CD70001', 'Technicienne'],
+                ]),
+            ])
+            ->assertRedirect();
+
+        $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $preview = $this->actingAs($provider)
+            ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
+            ->assertOk()
+            ->viewData('preview');
+        $this->submitImport($provider, $company, $document, $preview, [2]);
+        $this->assertDatabaseCount('company_employees', 0);
+        $this->approveImport($manager, $company, $document);
+        $this->assertDatabaseCount('company_employees', 1);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertConflict();
+        $this->assertDatabaseCount('company_employees', 1);
+
+        $this->actingAs($provider)
+            ->post($uploadRoute, [
+                'document' => $this->spreadsheetUpload('personnel-v2.xlsx', [
+                    ['Nom', 'Prénom', 'CIN', 'Poste'],
+                    ['El Amrani', 'Sara', 'CD70001', 'Technicienne'],
+                    ['Bennani', 'Nadia', 'EF70002', 'Conductrice'],
+                ]),
+            ])
+            ->assertRedirect();
+
+        $document->refresh();
+        $replacementPreview = $this->actingAs($provider)
+            ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
+            ->assertOk()
+            ->viewData('preview');
+        $this->assertSame(1, $replacementPreview['duplicate_rows']);
+        $this->submitImport($provider, $company, $document, $replacementPreview, [3]);
+        $this->assertDatabaseCount('company_employees', 1);
+        $this->approveImport($manager, $company, $document);
+
+        $this->assertDatabaseCount('company_employees', 2);
+        $this->assertDatabaseHas('company_employees', [
+            'company_id' => $company->getKey(),
+            'cin' => 'CD70001',
+        ]);
+        $this->assertDatabaseHas('company_employees', [
+            'company_id' => $company->getKey(),
+            'cin' => 'EF70002',
+        ]);
+    }
+
+    public function test_import_failure_rolls_back_document_approval_and_all_imported_rows(): void
+    {
+        Storage::fake('documents_private');
+        $provider = $this->makeUserWithRole('prestataire', 'Prestataire rollback Excel');
+        $manager = $this->makeManagerForProvider($provider, 'Gestionnaire rollback Excel');
+        $company = $this->makeCompany($provider, 'Entreprise rollback Excel');
+        $this->actingAs($provider)
+            ->post(route('prestataire.companies.documents.store', [
+                'company' => $company,
+                'documentType' => CompanyDocument::TYPE_LISTE_PERSONNEL,
+            ]), [
+                'document' => $this->spreadsheetUpload('personnel-rollback.xlsx', [
+                    ['Nom', 'Prénom', 'CIN', 'Poste'],
+                    ['El Amrani', 'Sara', 'CD80001', 'Technicienne'],
+                ]),
+            ])
+            ->assertRedirect();
+
+        $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $preview = $this->actingAs($provider)
+            ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
+            ->assertOk()
+            ->viewData('preview');
+        $this->submitImport($provider, $company, $document, $preview, [2]);
+        Storage::disk('documents_private')->put($document->file_path, 'not a readable workbook');
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertRedirect()
+            ->assertSessionHasErrors('import');
+
+        $this->assertDatabaseCount('company_employees', 0);
+        $this->assertDatabaseHas('company_documents', [
+            'id' => $document->getKey(),
+            'status' => CompanyDocument::STATUS_PENDING,
+            'validated_at' => null,
+        ]);
+        $this->assertDatabaseMissing('company_review_histories', [
+            'company_document_id' => $document->getKey(),
+            'action' => 'excel_import_completed',
+        ]);
+    }
+
+    public function test_grouped_document_approval_runs_prepared_excel_imports(): void
+    {
+        Storage::fake('documents_private');
+        $provider = $this->makeUserWithRole('prestataire', 'Prestataire import groupé');
+        $manager = $this->makeManagerForProvider($provider, 'Gestionnaire import groupé');
+        $company = $this->makeCompany($provider, 'Entreprise import groupé');
+        $this->actingAs($provider)
+            ->post(route('prestataire.companies.documents.store', [
+                'company' => $company,
+                'documentType' => CompanyDocument::TYPE_LISTE_PERSONNEL,
+            ]), [
+                'document' => $this->spreadsheetUpload('personnel-groupe.xlsx', [
+                    ['Nom', 'Prénom', 'CIN', 'Poste'],
+                    ['El Amrani', 'Sara', 'CD90001', 'Technicienne'],
+                ]),
+            ])
+            ->assertRedirect();
+
+        $excelDocument = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $preview = $this->actingAs($provider)
+            ->get(route('prestataire.companies.documents.import-preview', [$company, $excelDocument]))
+            ->assertOk()
+            ->viewData('preview');
+        $this->submitImport($provider, $company, $excelDocument, $preview, [2]);
+
+        $otherDocument = $company->documents()->create([
+            'type' => CompanyDocument::TYPE_ASSURANCE_RC,
+            'label' => CompanyDocument::labelForType(CompanyDocument::TYPE_ASSURANCE_RC),
+            'status' => CompanyDocument::STATUS_PENDING,
+            'file_name' => 'assurance.pdf',
+            'file_path' => 'companies/'.$company->getKey().'/assurance.pdf',
+            'mime_type' => 'application/pdf',
+        ]);
+        Storage::disk('documents_private')->put($otherDocument->file_path, 'pdf');
+
+        $this->assertDatabaseCount('company_employees', 0);
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve-selected', $company), [
+                'document_ids' => [$excelDocument->getKey(), $otherDocument->getKey()],
+            ])
+            ->assertRedirect(route('gestionnaire.companies.show', $company));
+
+        $this->assertDatabaseCount('company_employees', 1);
+        $this->assertDatabaseHas('company_documents', [
+            'id' => $excelDocument->getKey(),
+            'status' => CompanyDocument::STATUS_VALIDATED,
+        ]);
+        $this->assertDatabaseHas('company_documents', [
+            'id' => $otherDocument->getKey(),
+            'status' => CompanyDocument::STATUS_VALIDATED,
+        ]);
     }
 
     public function test_excel_data_button_is_hidden_for_non_imported_files_and_non_list_documents(): void
@@ -519,6 +817,82 @@ class CompanyListImportTest extends TestCase
         $user->roles()->attach(Role::query()->where('name', $roleName)->firstOrFail());
 
         return $user;
+    }
+
+    private function makeManagerForProvider(User $provider, string $name): User
+    {
+        $manager = $this->makePrimaryManager($name);
+        $manager->assignedPrestataires()->attach($provider, ['assigned_by' => $manager->getKey()]);
+
+        return $manager;
+    }
+
+    /**
+     * @param  array<string, mixed>  $preview
+     * @param  array<int, int>  $selectedRows
+     */
+    private function submitImport(
+        User $submitter,
+        Company $company,
+        CompanyDocument $document,
+        array $preview,
+        array $selectedRows,
+        ?User $delegatedPrestataire = null,
+    ): void {
+        $route = $delegatedPrestataire === null
+            ? route('prestataire.companies.documents.import-confirm', [$company, $document])
+            : route('gestionnaire.delegated.companies.documents.import-confirm', [
+                $delegatedPrestataire,
+                $company,
+                $document,
+            ]);
+        $previewRoute = $delegatedPrestataire === null
+            ? route('prestataire.companies.documents.import-preview', [$company, $document])
+            : route('gestionnaire.delegated.companies.documents.import-preview', [
+                $delegatedPrestataire,
+                $company,
+                $document,
+            ]);
+        $destination = $delegatedPrestataire === null
+            ? route('prestataire.companies.show', $company)
+            : $previewRoute;
+
+        $this->actingAs($submitter)
+            ->post($route, [
+                'action' => 'submit',
+                'source_hash' => $preview['source_hash'],
+                'mapping' => $preview['mappings'],
+                'selected_rows' => $selectedRows,
+            ])
+            ->assertRedirect($destination)
+            ->assertSessionHas('status');
+
+        $this->get($destination)
+            ->assertOk()
+            ->assertSee('Les lignes sélectionnées ont bien été soumises au Gestionnaire.');
+    }
+
+    private function approveImport(
+        User $manager,
+        Company $company,
+        CompanyDocument $document,
+        ?User $delegatedPrestataire = null,
+    ): void {
+        $route = $delegatedPrestataire === null
+            ? route('gestionnaire.companies.documents.approve', [$company, $document])
+            : route('gestionnaire.delegated.companies.documents.approve', [
+                $delegatedPrestataire,
+                $company,
+                $document,
+            ]);
+        $destination = $delegatedPrestataire === null
+            ? route('gestionnaire.companies.show', $company)
+            : route('gestionnaire.delegated.companies.show', [$delegatedPrestataire, $company]);
+
+        $this->actingAs($manager)
+            ->post($route)
+            ->assertRedirect($destination)
+            ->assertSessionHas('status');
     }
 
     private function makePrimaryManager(string $name): User

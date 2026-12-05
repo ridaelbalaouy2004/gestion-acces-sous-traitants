@@ -46,18 +46,36 @@ class CompanyMachineryWorkflowTest extends TestCase
         $this->actingAs($provider)
             ->post(route('prestataire.machinery.store'), [
                 'company_id' => $firstCompany->getKey(),
+                'designation' => 'Engin sans série',
+                'category' => 'Transport',
+                'serial_number' => '   ',
+            ])
+            ->assertSessionHasErrors('serial_number');
+
+        $this->actingAs($provider)
+            ->post(route('prestataire.machinery.store'), [
+                'company_id' => $firstCompany->getKey(),
                 'driver_id' => $driver->getKey(),
                 'designation' => 'Pelle hydraulique',
                 'category' => 'Terrassement',
-                'serial_number' => 'SERIE-001',
+                'serial_number' => ' serie-001 ',
             ])
             ->assertRedirect();
         $firstMachine = CompanyMachinery::query()->where('company_id', $firstCompany->getKey())->sole();
+        $this->assertSame('SERIE-001', $firstMachine->serial_number);
+
+        $this->post(route('prestataire.machinery.store'), [
+            'company_id' => $firstCompany->getKey(),
+            'designation' => 'Engin doublonné',
+            'category' => 'Transport',
+            'serial_number' => 'serie-001',
+        ])->assertSessionHasErrors('serial_number');
 
         $this->post(route('prestataire.machinery.store'), [
             'company_id' => $secondCompany->getKey(),
             'designation' => 'Grue mobile',
             'category' => 'Levage',
+            'serial_number' => ' SERIE-001 ',
         ])->assertRedirect();
         $secondMachine = CompanyMachinery::query()->where('company_id', $secondCompany->getKey())->sole();
         $this->assertSame($driver->getKey(), $firstMachine->driver_id);
@@ -193,6 +211,7 @@ class CompanyMachineryWorkflowTest extends TestCase
                 'company_id' => $company->getKey(),
                 'designation' => 'Nacelle de chantier',
                 'category' => 'Levage',
+                'serial_number' => 'SERIE-PHOTO',
                 'photo' => $photo,
             ])
             ->assertRedirect();
@@ -252,6 +271,7 @@ class CompanyMachineryWorkflowTest extends TestCase
                 'company_id' => $company->getKey(),
                 'designation' => 'Compresseur',
                 'category' => 'Air comprimé',
+                'serial_number' => 'SERIE-COMPRESSEUR',
             ])
             ->assertRedirect();
         $machinery = CompanyMachinery::query()

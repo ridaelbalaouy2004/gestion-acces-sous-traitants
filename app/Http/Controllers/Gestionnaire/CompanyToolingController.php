@@ -18,6 +18,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -134,7 +135,12 @@ class CompanyToolingController extends Controller
     {
         $tooling = $this->accessibleSubmittedTooling($request, $tooling);
         $manager = $this->currentManager($request);
-        $validated = $request->validate($this->toolingInputRules() + [
+        $this->normalizeSerialNumber($request);
+        $validated = $request->validate($this->toolingInputRules(
+            (int) $tooling->company_id,
+            filled($tooling->serial_number),
+            $tooling->getKey(),
+        ) + [
             'company_id' => ['prohibited'],
         ]);
 
@@ -558,7 +564,7 @@ class CompanyToolingController extends Controller
     /**
      * @return array<string, array<int, string>>
      */
-    private function toolingInputRules(): array
+    private function toolingInputRules(int $companyId, bool $requireSerialNumber = false, ?int $ignoreId = null): array
     {
         return [
             'designation' => ['required', 'string', 'max:150'],
@@ -566,7 +572,12 @@ class CompanyToolingController extends Controller
             'internal_reference' => ['nullable', 'string', 'max:100'],
             'brand' => ['nullable', 'string', 'max:100'],
             'model' => ['nullable', 'string', 'max:100'],
-            'serial_number' => ['nullable', 'string', 'max:100'],
+            'serial_number' => [
+                $requireSerialNumber ? 'required' : 'nullable',
+                'string',
+                'max:100',
+                Rule::unique('company_toolings', 'serial_number')->where('company_id', $companyId)->ignore($ignoreId),
+            ],
             'quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
             'physical_condition' => ['nullable', 'string', 'in:new,good,average,damaged'],
             'acquired_at' => ['nullable', 'date'],
@@ -574,6 +585,14 @@ class CompanyToolingController extends Controller
             'description' => ['nullable', 'string', 'max:5000'],
             'observations' => ['nullable', 'string', 'max:5000'],
         ];
+    }
+
+    private function normalizeSerialNumber(Request $request): void
+    {
+        if ($request->has('serial_number')) {
+            $serialNumber = Str::upper(trim((string) $request->input('serial_number')));
+            $request->merge(['serial_number' => $serialNumber === '' ? null : $serialNumber]);
+        }
     }
 
     /**

@@ -20,6 +20,12 @@
     </div>
 
     <div class="grid gap-6">
+        @if (session('status'))
+            <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900" role="status">
+                {{ session('status') }}
+            </div>
+        @endif
+
         <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h3 class="text-base font-semibold text-slate-900">Informations</h3>
             <dl class="mt-4 grid gap-4 sm:grid-cols-2">
@@ -86,6 +92,50 @@
                             {{ $document->status }}
                         </span>
                     </div>
+                    @if ($document->type === \App\Models\CompanyDocument::TYPE_LISTE_PERSONNEL)
+                        <div class="mt-4">
+                            <a
+                                href="{{ route('prestataire.employees.bulk.create', [
+                                    'company_id' => $company->getKey(),
+                                    'document_type' => $document->type,
+                                ]) }}"
+                                class="inline-flex min-h-10 items-center justify-center rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800"
+                            >
+                                Ajouter / Gérer la liste du personnel
+                            </a>
+                        </div>
+                        <div class="mt-4 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+                            <h4 class="text-sm font-semibold text-slate-900">Listes du personnel</h4>
+                            <p class="mt-1 text-xs text-slate-600">Les exports approuvés sont séparés du fichier documentaire. Les anciennes listes sans rattachement sont signalées.</p>
+                            <div class="mt-3 space-y-2">
+                                @forelse ($employeeBulkBatches as $batch)
+                                    <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-100 bg-white px-3 py-2.5">
+                                        <div>
+                                            <p class="text-sm font-semibold text-slate-800">{{ $batch->source === 'excel' ? 'Import Excel' : 'Saisie manuelle' }}</p>
+                                            <p class="mt-0.5 text-xs text-slate-600">
+                                                {{ $batch->active_rows_count }} ligne(s)
+                                                · {{ str_replace('_', ' ', ucfirst($batch->status)) }}
+                                            </p>
+                                            @if (filled($batch->source_file_name))
+                                                <p class="mt-0.5 text-xs text-slate-500">{{ $batch->source_file_name }}</p>
+                                            @endif
+                                            @if ($batch->source_document_id === null && $batch->status !== 'draft')
+                                                <p class="mt-1 text-xs font-semibold text-amber-800">Ancienne liste non rattachée au document</p>
+                                            @endif
+                                        </div>
+                                        <div class="flex flex-wrap gap-2">
+                                            <a href="{{ route('prestataire.employees.bulk.show', $batch) }}" class="inline-flex min-h-9 items-center rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">Ouvrir</a>
+                                            @if ($batch->approved_rows_count > 0)
+                                                <a href="{{ route('prestataire.employees.bulk.export-approved', $batch) }}" class="inline-flex min-h-9 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">Exporter les lignes approuvées</a>
+                                            @endif
+                                        </div>
+                                    </div>
+                                @empty
+                                    <p class="text-sm text-slate-600">Aucune liste n’est encore liée à ce document.</p>
+                                @endforelse
+                            </div>
+                        </div>
+                    @endif
                     <div class="mt-4 flex flex-wrap gap-2">
                         @if ($document->file_path)
                             @include('shared.private-document-actions', [
@@ -150,6 +200,8 @@
                             @case('document_rejected') Document rejeté @break
                             @case('document_updated') Document téléversé ou remplacé @break
                             @case('document_removed') Fichier courant retiré @break
+                            @case('excel_import_prepared') Sélection Excel soumise à validation @break
+                            @case('excel_import_completed') Données Excel importées @break
                             @default {{ str_replace('_', ' ', $entry->action) }} @break
                         @endswitch
                         @if ($entry->document) · {{ $entry->document->displayLabel() }} @endif

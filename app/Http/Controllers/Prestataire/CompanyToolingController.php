@@ -95,13 +95,14 @@ class CompanyToolingController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $prestataire = $this->currentPrestataire($request);
+        $this->normalizeSerialNumber($request);
         $validated = $request->validate([
             'company_id' => [
                 'required',
                 'integer',
                 Rule::exists('companies', 'id')->where('prestataire_id', $prestataire->getKey()),
             ],
-            ...$this->toolingInputRules(),
+            ...$this->toolingInputRules((int) $request->input('company_id'), true),
         ], $this->toolingInputMessages());
         $photo = $validated['photo'] ?? null;
         unset($validated['photo']);
@@ -193,7 +194,12 @@ class CompanyToolingController extends Controller
     {
         $tooling = $this->ownedTooling($request, $tooling);
         abort_unless(in_array($tooling->status, [CompanyTooling::STATUS_DRAFT, CompanyTooling::STATUS_REJECTED], true), 403);
-        $validated = $request->validate($this->toolingInputRules() + [
+        $this->normalizeSerialNumber($request);
+        $validated = $request->validate($this->toolingInputRules(
+            (int) $tooling->company_id,
+            filled($tooling->serial_number),
+            $tooling->getKey(),
+        ) + [
             'company_id' => ['prohibited'],
             'remove_photo' => ['sometimes', 'accepted'],
         ], $this->toolingInputMessages());
@@ -640,9 +646,9 @@ class CompanyToolingController extends Controller
     }
 
     /**
-     * @return array<string, array<int, string>>
+     * @return array<string, array<int, mixed>>
      */
-    private function toolingInputRules(): array
+    private function toolingInputRules(int $companyId, bool $requireSerialNumber = false, ?int $ignoreId = null): array
     {
         return [
             'designation' => ['required', 'string', 'max:150'],
@@ -650,7 +656,12 @@ class CompanyToolingController extends Controller
             'internal_reference' => ['nullable', 'string', 'max:100'],
             'brand' => ['nullable', 'string', 'max:100'],
             'model' => ['nullable', 'string', 'max:100'],
-            'serial_number' => ['nullable', 'string', 'max:100'],
+            'serial_number' => [
+                $requireSerialNumber ? 'required' : 'nullable',
+                'string',
+                'max:100',
+                Rule::unique('company_toolings', 'serial_number')->where('company_id', $companyId)->ignore($ignoreId),
+            ],
             'quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
             'physical_condition' => ['nullable', 'string', 'in:new,good,average,damaged'],
             'acquired_at' => ['nullable', 'date'],
@@ -673,11 +684,20 @@ class CompanyToolingController extends Controller
     private function toolingInputMessages(): array
     {
         return [
+            'serial_number.unique' => 'Ce numéro de série est déjà utilisé dans cette entreprise.',
             'photo.image' => 'La photo doit être une image valide.',
             'photo.mimes' => 'La photo doit être au format JPG, JPEG, PNG ou WEBP.',
             'photo.mimetypes' => 'Le type de fichier de la photo n’est pas autorisé.',
             'photo.max' => 'La photo ne peut pas dépasser 5 Mo.',
         ];
+    }
+
+    private function normalizeSerialNumber(Request $request): void
+    {
+        if ($request->has('serial_number')) {
+            $serialNumber = Str::upper(trim((string) $request->input('serial_number')));
+            $request->merge(['serial_number' => $serialNumber === '' ? null : $serialNumber]);
+        }
     }
 
     /**

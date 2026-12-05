@@ -389,6 +389,7 @@ class DelegatedDossierManagementTest extends TestCase
         $this->assertSame(0, preg_match('/<details\b[^>]*\bopen(?:=|\s|>)/', $html));
         $this->assertStringContainsString('Documents entreprise (0/9)', $html);
         $this->assertStringContainsString('<span>Employés</span>', $html);
+        $this->assertStringNotContainsString('Listes groupées Mon équipe', $html);
         $this->assertStringContainsString('<span>Engins et machines</span>', $html);
         $this->assertStringContainsString('<span>Outillages</span>', $html);
         $this->assertMatchesRegularExpression('/<span>Employés<\/span>\s*<span[^>]*>2<\/span>/', $html);
@@ -588,6 +589,16 @@ class DelegatedDossierManagementTest extends TestCase
                 'company_id' => $company->getKey(),
                 'first_name' => 'Salma',
                 'last_name' => 'Amrani',
+                'cin' => '  ',
+                'position' => 'Technicienne',
+            ])
+            ->assertSessionHasErrors('cin');
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.employees.store', $prestataire), [
+                'company_id' => $company->getKey(),
+                'first_name' => 'Salma',
+                'last_name' => 'Amrani',
                 'cin' => 'AB12345',
                 'position' => 'Technicienne',
             ])
@@ -640,8 +651,19 @@ class DelegatedDossierManagementTest extends TestCase
             ->post(route('gestionnaire.delegated.machinery.store', $prestataire), [
                 'company_id' => $company->getKey(),
                 'driver_id' => $driver->getKey(),
+                'designation' => 'Engin sans série délégué',
+                'category' => 'Transport',
+                'serial_number' => ' ',
+            ])
+            ->assertSessionHasErrors('serial_number');
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.delegated.machinery.store', $prestataire), [
+                'company_id' => $company->getKey(),
+                'driver_id' => $driver->getKey(),
                 'designation' => 'Pelle déléguée',
                 'category' => 'Terrassement',
+                'serial_number' => 'DELEG-MACH-001',
             ])
             ->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
 
@@ -651,6 +673,7 @@ class DelegatedDossierManagementTest extends TestCase
                 'designation' => 'Clé déléguée',
                 'category' => 'Mesure',
                 'quantity' => 1,
+                'serial_number' => 'DELEG-TOOL-001',
             ])
             ->assertRedirect(route('gestionnaire.delegated.companies.show', [$prestataire, $company]));
 

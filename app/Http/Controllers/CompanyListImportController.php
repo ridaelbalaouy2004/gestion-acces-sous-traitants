@@ -6,6 +6,7 @@ use App\Models\Company;
 use App\Models\CompanyDocument;
 use App\Models\User;
 use App\Services\CompanyListImportService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -72,7 +73,7 @@ class CompanyListImportController extends Controller
         Company $company,
         CompanyDocument $document,
         CompanyListImportService $importService,
-    ): View {
+    ): View|RedirectResponse {
         $company = $this->providerCompany($request, $company);
         $document = $company->documents()->findOrFail($document->getKey());
 
@@ -85,7 +86,7 @@ class CompanyListImportController extends Controller
         Company $company,
         CompanyDocument $document,
         CompanyListImportService $importService,
-    ): View {
+    ): View|RedirectResponse {
         $prestataire = $this->accessiblePrestataire($request, $prestataire);
         $company = $prestataire->companies()->whereKey($company->getKey())->firstOrFail();
         $document = $company->documents()->findOrFail($document->getKey());
@@ -122,8 +123,13 @@ class CompanyListImportController extends Controller
         string $cancelUrl,
         ?User $delegatedPrestataire = null,
     ): View {
-        $mapping = $request->session()->getOldInput('mapping');
-        $preview = $importService->preview($company, $document, is_array($mapping) ? $mapping : null);
+        abort_if($importService->isBulkEntryDocument($document), 404);
+
+        $preparedSelection = $importService->preparedSelection($document);
+        $oldMapping = $request->session()->getOldInput('mapping');
+        $mapping = is_array($oldMapping) ? $oldMapping : ($preparedSelection['mapping'] ?? null);
+        $preview = $importService->preview($company, $document, $mapping);
+        $oldSelectedRows = $request->session()->getOldInput('selected_rows');
 
         return view('company-list-import.preview', $this->authenticatedPageData($request, [
             'company' => $company,
@@ -131,7 +137,10 @@ class CompanyListImportController extends Controller
             'preview' => $preview,
             'confirmUrl' => $confirmUrl,
             'cancelUrl' => $cancelUrl,
-            'selectedRows' => $request->session()->getOldInput('selected_rows'),
+            'selectedRows' => is_array($oldSelectedRows)
+                ? $oldSelectedRows
+                : ($preparedSelection['selected_rows'] ?? null),
+            'isPrepared' => $preparedSelection !== null,
             'delegatedPrestataire' => $delegatedPrestataire,
         ]));
     }
@@ -142,9 +151,11 @@ class CompanyListImportController extends Controller
         CompanyDocument $document,
         CompanyListImportService $importService,
         ?User $delegatedPrestataire = null,
-    ): View {
+    ): View|RedirectResponse {
+        abort_if($importService->isBulkEntryDocument($document), 404);
+
         $validated = $request->validate([
-            'action' => ['required', Rule::in(['refresh', 'import'])],
+            'action' => ['required', Rule::in(['refresh', 'submit', 'import'])],
             'source_hash' => ['required', 'string', 'size:64'],
             'mapping' => ['required', 'array'],
             'mapping.*' => ['nullable', 'string', 'max:3'],
@@ -162,6 +173,7 @@ class CompanyListImportController extends Controller
                 'confirmUrl' => $request->url(),
                 'cancelUrl' => $this->cancelUrl($request, $company),
                 'selectedRows' => $validated['selected_rows'] ?? [],
+                'isPrepared' => $importService->preparedSelection($document) !== null,
                 'delegatedPrestataire' => $delegatedPrestataire,
             ]));
         }
@@ -169,7 +181,7 @@ class CompanyListImportController extends Controller
         $actor = $request->user();
         abort_unless($actor instanceof User, 403);
 
-        $summary = $importService->import(
+        $importService->prepare(
             $company,
             $document,
             $actor,
@@ -178,13 +190,13 @@ class CompanyListImportController extends Controller
             $validated['source_hash'],
         );
 
-        return view('company-list-import.result', $this->authenticatedPageData($request, [
-            'company' => $company,
-            'document' => $document,
-            'summary' => $summary,
-            'cancelUrl' => $this->cancelUrl($request, $company),
-            'delegatedPrestataire' => $delegatedPrestataire,
-        ]));
+        $destination = $actor->roles()->where('name', 'prestataire')->exists()
+            ? route('prestataire.companies.show', $company)
+            : $this->previewUrl($company, $document, $delegatedPrestataire);
+
+        return redirect()
+            ->to($destination)
+            ->with('status', 'Les lignes sélectionnées ont bien été soumises au Gestionnaire. Elles seront importées uniquement après validation du document.');
     }
 
     /**
@@ -214,5 +226,21 @@ class CompanyListImportController extends Controller
         return $user->roles()->where('name', 'prestataire')->exists()
             ? route('prestataire.companies.show', $company)
             : route('gestionnaire.delegated.companies.show', [$company->prestataire, $company]);
+    }
+
+    private function previewUrl(
+        Company $company,
+        CompanyDocument $document,
+        ?User $delegatedPrestataire,
+    ): string {
+        if ($delegatedPrestataire !== null) {
+            return route('gestionnaire.delegated.companies.documents.import-preview', [
+                $delegatedPrestataire,
+                $company,
+                $document,
+            ]);
+        }
+
+        return route('prestataire.companies.documents.import-preview', [$company, $document]);
     }
 }

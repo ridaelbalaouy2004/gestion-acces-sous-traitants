@@ -7,6 +7,8 @@ use App\DocumentWorkflowStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
 use App\Models\Company;
+use App\Models\CompanyBulkEntryBatch;
+use App\Models\CompanyBulkEntryRow;
 use App\Models\CompanyDocument;
 use App\Models\CompanyDocumentVersion;
 use App\Models\User;
@@ -123,6 +125,22 @@ class CompanyController extends Controller
             'documents.versions.uploadedBy:id,name',
             'reviewHistory.user:id,name',
         ]);
+        $employeeBulkBatches = $company->bulkEntryBatches()
+            ->where('module', CompanyBulkEntryBatch::MODULE_EMPLOYEES)
+            ->where(function (Builder $query): void {
+                $query
+                    ->whereHas('sourceDocument', fn (Builder $documentQuery) => $documentQuery
+                        ->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL))
+                    ->orWhereNull('source_document_id');
+            })
+            ->withCount([
+                'rows as active_rows_count' => fn (Builder $query) => $query
+                    ->where('status', '!=', CompanyBulkEntryRow::STATUS_REMOVED),
+                'rows as approved_rows_count' => fn (Builder $query) => $query
+                    ->where('status', CompanyBulkEntryRow::STATUS_APPROVED),
+            ])
+            ->orderByDesc('updated_at')
+            ->get();
         $documentsByType = $company->documents->keyBy('type');
         $documentsForDisplay = collect(CompanyDocument::allTypes())
             ->map(fn (string $type): CompanyDocument => $documentsByType->get($type)
@@ -144,6 +162,7 @@ class CompanyController extends Controller
             'documentTypes' => CompanyDocument::allTypes(),
             'documentsForDisplay' => $documentsForDisplay,
             'excelDataDocumentIds' => $excelDataDocumentIds,
+            'employeeBulkBatches' => $employeeBulkBatches,
         ]);
     }
 

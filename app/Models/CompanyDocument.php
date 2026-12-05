@@ -82,6 +82,11 @@ class CompanyDocument extends Model
         return $this->hasMany(CompanyDocumentVersion::class)->orderBy('version');
     }
 
+    public function bulkEntryBatches(): HasMany
+    {
+        return $this->hasMany(CompanyBulkEntryBatch::class, 'source_document_id');
+    }
+
     public function currentVersion(): HasOne
     {
         return $this->hasOne(CompanyDocumentVersion::class, 'company_document_id')

@@ -5,7 +5,9 @@ use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
 use App\Http\Controllers\CompanyListImportController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Gestionnaire\CompanyBulkEntryEmployeeController as GestionnaireCompanyBulkEntryEmployeeController;
 use App\Http\Controllers\Gestionnaire\CompanyController as GestionnaireCompanyController;
+use App\Http\Controllers\Gestionnaire\CompanyDocumentExcelController as GestionnaireCompanyDocumentExcelController;
 use App\Http\Controllers\Gestionnaire\CompanyEmployeeController as GestionnaireCompanyEmployeeController;
 use App\Http\Controllers\Gestionnaire\CompanyEmployeeTrainingController as GestionnaireCompanyEmployeeTrainingController;
 use App\Http\Controllers\Gestionnaire\CompanyMachineryController as GestionnaireCompanyMachineryController;
@@ -15,6 +17,7 @@ use App\Http\Controllers\Gestionnaire\ManagerController;
 use App\Http\Controllers\Gestionnaire\PrestataireController as GestionnairePrestataireController;
 use App\Http\Controllers\Gestionnaire\RequiredDocumentsGuideController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\Prestataire\CompanyBulkEntryEmployeeController as PrestataireCompanyBulkEntryEmployeeController;
 use App\Http\Controllers\Prestataire\CompanyController as PrestataireCompanyController;
 use App\Http\Controllers\Prestataire\CompanyEmployeeController as PrestataireCompanyEmployeeController;
 use App\Http\Controllers\Prestataire\CompanyEmployeeTrainingController as PrestataireCompanyEmployeeTrainingController;
@@ -107,6 +110,26 @@ Route::middleware([
         Route::get('/mon-equipe', [PrestataireCompanyEmployeeController::class, 'index'])->name('employees.index');
         Route::get('/mon-equipe/create', [PrestataireCompanyEmployeeController::class, 'create'])->name('employees.create');
         Route::post('/mon-equipe', [PrestataireCompanyEmployeeController::class, 'store'])->name('employees.store');
+        Route::get('/mon-equipe/listes/create', [PrestataireCompanyBulkEntryEmployeeController::class, 'create'])
+            ->name('employees.bulk.create');
+        Route::post('/mon-equipe/listes', [PrestataireCompanyBulkEntryEmployeeController::class, 'store'])
+            ->name('employees.bulk.store');
+        Route::post('/mon-equipe/listes/import', [PrestataireCompanyBulkEntryEmployeeController::class, 'import'])
+            ->name('employees.bulk.import');
+        Route::get('/mon-equipe/listes/template', [PrestataireCompanyBulkEntryEmployeeController::class, 'template'])
+            ->name('employees.bulk.template');
+        Route::get('/mon-equipe/listes/{batch}', [PrestataireCompanyBulkEntryEmployeeController::class, 'show'])
+            ->whereNumber('batch')
+            ->name('employees.bulk.show');
+        Route::put('/mon-equipe/listes/{batch}/rows', [PrestataireCompanyBulkEntryEmployeeController::class, 'saveRows'])
+            ->whereNumber('batch')
+            ->name('employees.bulk.rows.save');
+        Route::get('/mon-equipe/listes/{batch}/export', [PrestataireCompanyBulkEntryEmployeeController::class, 'export'])
+            ->whereNumber('batch')
+            ->name('employees.bulk.export');
+        Route::get('/mon-equipe/listes/{batch}/export-approved', [PrestataireCompanyBulkEntryEmployeeController::class, 'exportApproved'])
+            ->whereNumber('batch')
+            ->name('employees.bulk.export-approved');
         Route::get('/mon-equipe/{employee}/photo', [PrestataireCompanyEmployeeController::class, 'photo'])
             ->whereNumber('employee')
             ->name('employees.photo');
@@ -302,6 +325,70 @@ Route::middleware([
             ->whereNumber('company')
             ->middleware('manager.permission:entreprises.edit')
             ->name('companies.update');
+        Route::get('/entreprises/{company}/documents/{document}/liste-excel', [GestionnaireCompanyDocumentExcelController::class, 'show'])
+            ->whereNumber(['company', 'document'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.show');
+        Route::post('/entreprises/{company}/documents/{document}/liste-excel/lignes', [GestionnaireCompanyDocumentExcelController::class, 'addRow'])
+            ->whereNumber(['company', 'document'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.rows.add');
+        Route::put('/entreprises/{company}/documents/{document}/liste-excel/lignes/{batchId}/{rowId}', [GestionnaireCompanyDocumentExcelController::class, 'updateBulkRow'])
+            ->whereNumber(['company', 'document', 'batchId', 'rowId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.rows.update');
+        Route::delete('/entreprises/{company}/documents/{document}/liste-excel/lignes/{batchId}/{rowId}', [GestionnaireCompanyDocumentExcelController::class, 'removeBulkRow'])
+            ->whereNumber(['company', 'document', 'batchId', 'rowId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.rows.remove');
+        Route::post('/entreprises/{company}/documents/{document}/liste-excel/lignes/{batchId}/{rowId}/approve', [GestionnaireCompanyDocumentExcelController::class, 'approveBulkRow'])
+            ->whereNumber(['company', 'document', 'batchId', 'rowId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.rows.approve');
+        Route::post('/entreprises/{company}/documents/{document}/liste-excel/lignes/{batchId}/{rowId}/return', [GestionnaireCompanyDocumentExcelController::class, 'returnBulkRow'])
+            ->whereNumber(['company', 'document', 'batchId', 'rowId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.rows.return');
+        Route::put('/entreprises/{company}/documents/{document}/liste-excel/importees/{recordId}', [GestionnaireCompanyDocumentExcelController::class, 'updateLegacyRow'])
+            ->whereNumber(['company', 'document', 'recordId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.legacy.update');
+        Route::delete('/entreprises/{company}/documents/{document}/liste-excel/importees/{recordId}', [GestionnaireCompanyDocumentExcelController::class, 'removeLegacyRow'])
+            ->whereNumber(['company', 'document', 'recordId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.legacy.remove');
+        Route::get('/gestion-equipes/listes/{batch}', [GestionnaireCompanyBulkEntryEmployeeController::class, 'show'])
+            ->whereNumber('batch')
+            ->middleware('manager.permission:employees.view')
+            ->name('employees.bulk.show');
+        Route::get('/gestion-equipes/listes/{batch}/export', [GestionnaireCompanyBulkEntryEmployeeController::class, 'export'])
+            ->whereNumber('batch')
+            ->middleware('manager.permission:employees.download')
+            ->name('employees.bulk.export');
+        Route::get('/gestion-equipes/listes/{batch}/export-approved', [GestionnaireCompanyBulkEntryEmployeeController::class, 'exportApproved'])
+            ->whereNumber('batch')
+            ->middleware('manager.permission:employees.download')
+            ->name('employees.bulk.export-approved');
+        Route::post('/gestion-equipes/listes/{batch}/rows', [GestionnaireCompanyBulkEntryEmployeeController::class, 'addRow'])
+            ->whereNumber('batch')
+            ->middleware('manager.permission:employees.edit')
+            ->name('employees.bulk.rows.add');
+        Route::put('/gestion-equipes/listes/{batch}/rows/{row}', [GestionnaireCompanyBulkEntryEmployeeController::class, 'updateRow'])
+            ->whereNumber(['batch', 'row'])
+            ->middleware('manager.permission:employees.edit')
+            ->name('employees.bulk.rows.update');
+        Route::delete('/gestion-equipes/listes/{batch}/rows/{row}', [GestionnaireCompanyBulkEntryEmployeeController::class, 'removeRow'])
+            ->whereNumber(['batch', 'row'])
+            ->middleware('manager.permission:employees.edit')
+            ->name('employees.bulk.rows.remove');
+        Route::post('/gestion-equipes/listes/{batch}/rows/{row}/approve', [GestionnaireCompanyBulkEntryEmployeeController::class, 'approveRow'])
+            ->whereNumber(['batch', 'row'])
+            ->middleware('manager.permission:employees.validate')
+            ->name('employees.bulk.rows.approve');
+        Route::post('/gestion-equipes/listes/{batch}/rows/{row}/return', [GestionnaireCompanyBulkEntryEmployeeController::class, 'returnRow'])
+            ->whereNumber(['batch', 'row'])
+            ->middleware('manager.permission:employees.reject')
+            ->name('employees.bulk.rows.return');
         Route::get('/gestion-equipes', [GestionnaireCompanyEmployeeController::class, 'index'])
             ->middleware('manager.permission:employees.view')
             ->name('employees.index');
@@ -511,10 +598,6 @@ Route::middleware([
             ->whereNumber(['company', 'document'])
             ->middleware('manager.permission:entreprises.download')
             ->name('companies.documents.download');
-        Route::get('/entreprises/{company}/documents/{document}/imported-data', [GestionnaireCompanyController::class, 'importedDocumentData'])
-            ->whereNumber(['company', 'document'])
-            ->middleware('manager.permission:entreprises.download')
-            ->name('companies.documents.imported-data');
         Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
 
         Route::prefix('dossiers')->name('delegated.')->middleware('primary.manager')->group(function () {

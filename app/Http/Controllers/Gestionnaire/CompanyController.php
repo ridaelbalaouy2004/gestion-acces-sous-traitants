@@ -71,7 +71,6 @@ class CompanyController extends Controller
     public function show(
         Request $request,
         Company $company,
-        CompanyListImportService $importService,
     ): View {
         $company = $this->accessibleSubmittedCompany($request, $company);
         $company->load([
@@ -88,33 +87,12 @@ class CompanyController extends Controller
             'validatedBy:id,name',
             'prestataire:id,name',
         ]);
-        $manager = $this->currentManager($request);
-        $excelDataDocumentIds = $manager->hasPermission('entreprises.download')
-            ? $company->documents
-                ->filter(fn (CompanyDocument $document): bool => $importService->hasImportedData($company, $document))
-                ->modelKeys()
-            : [];
 
         return view('gestionnaire.companies.show', $this->managerViewData([
             'company' => $company,
             'documentsForDisplay' => $company->documents,
-            'excelDataDocumentIds' => $excelDataDocumentIds,
             'approvalBlockers' => $company->approvalBlockers(),
         ]));
-    }
-
-    public function importedDocumentData(
-        Request $request,
-        Company $company,
-        CompanyDocument $document,
-        CompanyListImportService $importService,
-    ): View {
-        abort_unless($this->currentManager($request)->hasPermission('entreprises.download'), 403);
-        [$company, $document] = $this->accessibleDocument($request, $company, $document);
-        $data = $importService->importedData($company, $document);
-        abort_if($data === null, 404);
-
-        return view('company-list-import.data-modal-content', ['data' => $data]);
     }
 
     public function update(Request $request, Company $company): RedirectResponse
@@ -279,19 +257,21 @@ class CompanyController extends Controller
         Company $company,
         CompanyDocument $document,
         DocumentApprovalAuthorization $approvalAuthorization,
+        CompanyListImportService $importService,
         ?int $delegatedPrestataireId = null,
     ): RedirectResponse {
         [$company, $document] = $this->accessibleDocument($request, $company, $document);
         $manager = $this->currentManager($request);
         abort_unless($manager->hasPermission('entreprises.validate'), 403);
 
-        DB::transaction(function () use (
+        $importSummary = DB::transaction(function () use (
             $company,
             $document,
             $manager,
             $approvalAuthorization,
+            $importService,
             $delegatedPrestataireId,
-        ): void {
+        ): ?array {
             $lockedCompany = Company::query()->whereKey($company->getKey())->lockForUpdate()->firstOrFail();
             if ($delegatedPrestataireId !== null) {
                 abort_unless(
@@ -308,6 +288,7 @@ class CompanyController extends Controller
             abort_unless($lockedDocument->status === CompanyDocument::STATUS_PENDING, 409);
             $approvalAuthorization->assertCanApprove($manager, $lockedDocument->versions());
 
+            $importSummary = $importService->importPrepared($lockedCompany, $lockedDocument, $manager);
             $fromStatus = $lockedDocument->status;
             $lockedDocument->update([
                 'status' => CompanyDocument::STATUS_VALIDATED,
@@ -324,12 +305,14 @@ class CompanyController extends Controller
                 'reason' => 'Validation indépendante du document '.$lockedDocument->label.'.',
             ]);
             DocumentWorkflowStatus::synchronize($lockedCompany);
+
+            return $importSummary;
         });
 
         return $this->companyDocumentActionRedirect(
             $company,
             $delegatedPrestataireId,
-            'Le document a été validé indépendamment des autres documents et des informations de l’entreprise.',
+            $this->documentApprovalStatus($importSummary),
         );
     }
 
@@ -339,6 +322,7 @@ class CompanyController extends Controller
         Company $company,
         CompanyDocument $document,
         DocumentApprovalAuthorization $approvalAuthorization,
+        CompanyListImportService $importService,
     ): RedirectResponse {
         [$prestataire, $company] = $this->accessibleDelegatedCompanyContext($request, $prestataire, $company);
 
@@ -347,6 +331,7 @@ class CompanyController extends Controller
             $company,
             $document,
             $approvalAuthorization,
+            $importService,
             (int) $prestataire->getKey(),
         );
     }
@@ -355,15 +340,22 @@ class CompanyController extends Controller
         Request $request,
         Company $company,
         DocumentApprovalAuthorization $approvalAuthorization,
+        CompanyListImportService $importService,
     ): RedirectResponse {
         $company = $this->accessibleCompany($request, $company);
         $manager = $this->currentManager($request);
         abort_unless($manager->hasPermission('entreprises.validate'), 403);
 
-        $result = $this->validateSelectedDocuments($request, $company, $manager, $approvalAuthorization);
+        $result = $this->validateSelectedDocuments(
+            $request,
+            $company,
+            $manager,
+            $approvalAuthorization,
+            $importService,
+        );
 
         return to_route('gestionnaire.companies.show', $company)
-            ->with('status', $result['validated'].' document'.($result['validated'] > 1 ? 's validés.' : ' validé.'));
+            ->with('status', $this->selectedDocumentsApprovalStatus($result));
     }
 
     public function approveSelectedDelegatedDocuments(
@@ -371,6 +363,7 @@ class CompanyController extends Controller
         User $prestataire,
         Company $company,
         DocumentApprovalAuthorization $approvalAuthorization,
+        CompanyListImportService $importService,
     ): RedirectResponse {
         [$prestataire, $company] = $this->accessibleDelegatedCompanyContext($request, $prestataire, $company);
         $manager = $this->currentManager($request);
@@ -381,32 +374,24 @@ class CompanyController extends Controller
             $company,
             $manager,
             $approvalAuthorization,
+            $importService,
             (int) $prestataire->getKey(),
             true,
         );
 
-        if ($result['validated'] === 0) {
-            $status = 'Aucun document validé : les documents sélectionnés ont déjà été traités ou ne sont plus en attente.';
-        } elseif ($result['ignored'] > 0) {
-            $validatedLabel = $result['validated'].' document'.($result['validated'] === 1 ? ' validé' : 's validés');
-            $ignoredLabel = $result['ignored'].' document'.($result['ignored'] === 1 ? ' ignoré' : 's ignorés');
-            $status = $validatedLabel.'. '.$ignoredLabel.' car '.($result['ignored'] === 1 ? 'il n’était' : 'ils n’étaient').' plus en attente.';
-        } else {
-            $status = $result['validated'].' document'.($result['validated'] === 1 ? ' validé.' : 's validés.');
-        }
-
         return to_route('gestionnaire.delegated.companies.show', [$prestataire, $company])
-            ->with('status', $status);
+            ->with('status', $this->selectedDocumentsApprovalStatus($result));
     }
 
     /**
-     * @return array{validated: int, ignored: int}
+     * @return array{validated: int, ignored: int, created: int, duplicates: int, rejected: int, errors: array<int, string>}
      */
     private function validateSelectedDocuments(
         Request $request,
         Company $company,
         User $manager,
         DocumentApprovalAuthorization $approvalAuthorization,
+        CompanyListImportService $importService,
         ?int $delegatedPrestataireId = null,
         bool $ignoreStaleStatuses = false,
     ): array {
@@ -424,6 +409,7 @@ class CompanyController extends Controller
             $company,
             $manager,
             $approvalAuthorization,
+            $importService,
             $documentIds,
             $delegatedPrestataireId,
             $ignoreStaleStatuses,
@@ -472,7 +458,27 @@ class CompanyController extends Controller
                 );
             }
 
+            $importTotals = [
+                'created' => 0,
+                'duplicates' => 0,
+                'rejected' => 0,
+                'errors' => [],
+            ];
+
             foreach ($pendingDocuments as $document) {
+                $importSummary = $importService->importPrepared($lockedCompany, $document, $manager);
+
+                if ($importSummary !== null) {
+                    $importTotals['created'] += $importSummary['created_count'];
+                    $importTotals['duplicates'] += $importSummary['duplicate_count'];
+                    $importTotals['rejected'] += $importSummary['rejected_count'];
+
+                    foreach ($importSummary['rejected_rows'] as $rejectedRow) {
+                        $importTotals['errors'][] = $document->displayLabel().' — ligne Excel '
+                            .$rejectedRow['excel_row'].' : '.implode(', ', $rejectedRow['errors']);
+                    }
+                }
+
                 $fromStatus = $document->status;
                 $document->update([
                     'status' => CompanyDocument::STATUS_VALIDATED,
@@ -498,6 +504,10 @@ class CompanyController extends Controller
             return [
                 'validated' => $pendingDocuments->count(),
                 'ignored' => $ignoredCount,
+                'created' => $importTotals['created'],
+                'duplicates' => $importTotals['duplicates'],
+                'rejected' => $importTotals['rejected'],
+                'errors' => $importTotals['errors'],
             ];
         });
     }
@@ -649,6 +659,61 @@ class CompanyController extends Controller
 
         return to_route('gestionnaire.companies.show', $company)
             ->with('status', $message);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $summary
+     */
+    private function documentApprovalStatus(?array $summary): string
+    {
+        $status = 'Le document a été validé indépendamment des autres documents et des informations de l’entreprise.';
+
+        if ($summary === null) {
+            return $status;
+        }
+
+        $status .= ' Import Excel : '.$summary['created_label'].', 0 mise à jour, '
+            .$summary['duplicate_count'].' doublon(s) ignoré(s), '.$summary['rejected_count'].' ligne(s) rejetée(s).';
+        $rejectedDetails = collect($summary['rejected_rows'])
+            ->map(fn (array $row): string => 'Ligne Excel '.$row['excel_row'].' : '.implode(', ', $row['errors']))
+            ->implode(' ; ');
+
+        if ($rejectedDetails !== '') {
+            $status .= ' Détails : '.$rejectedDetails;
+        }
+
+        return $status;
+    }
+
+    /**
+     * @param  array{validated: int, ignored: int, created: int, duplicates: int, rejected: int, errors: array<int, string>}  $result
+     */
+    private function selectedDocumentsApprovalStatus(array $result): string
+    {
+        if ($result['validated'] === 0) {
+            return 'Aucun document validé : les documents sélectionnés ont déjà été traités ou ne sont plus en attente.';
+        }
+
+        $status = $result['validated'].' document'.($result['validated'] === 1 ? ' validé' : 's validés');
+
+        if ($result['ignored'] > 0) {
+            $status .= '. '.$result['ignored'].' document'.($result['ignored'] === 1 ? ' ignoré' : 's ignorés')
+                .' car '.($result['ignored'] === 1 ? 'il n’était' : 'ils n’étaient').' plus en attente';
+        }
+
+        $status .= '.';
+
+        if ($result['created'] > 0 || $result['duplicates'] > 0 || $result['rejected'] > 0) {
+            $status .= ' Import Excel : '.$result['created'].' enregistrement(s) importé(s), '
+                .'0 mise à jour, '.$result['duplicates'].' doublon(s) ignoré(s), '
+                .$result['rejected'].' ligne(s) rejetée(s).';
+
+            if ($result['errors'] !== []) {
+                $status .= ' Détails : '.implode(' ; ', $result['errors']).'.';
+            }
+        }
+
+        return $status;
     }
 
     private function accessibleCompany(Request $request, Company $company): Company

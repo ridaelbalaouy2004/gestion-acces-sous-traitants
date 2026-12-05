@@ -113,20 +113,41 @@ class CompanyToolingWorkflowTest extends TestCase
         $this->actingAs($provider)
             ->post(route('prestataire.toolings.store'), [
                 'company_id' => $firstCompany->getKey(),
+                'designation' => 'Outillage sans série',
+                'category' => 'Mesure',
+                'quantity' => 1,
+                'serial_number' => '   ',
+            ])
+            ->assertSessionHasErrors('serial_number');
+
+        $this->actingAs($provider)
+            ->post(route('prestataire.toolings.store'), [
+                'company_id' => $firstCompany->getKey(),
                 'designation' => 'Clé dynamométrique',
                 'category' => 'Mesure',
                 'quantity' => 2,
                 'physical_condition' => 'good',
                 'internal_reference' => 'OUT-001',
+                'serial_number' => ' out-ser-001 ',
             ])
             ->assertRedirect();
         $firstTooling = CompanyTooling::query()->where('company_id', $firstCompany->getKey())->sole();
+        $this->assertSame('OUT-SER-001', $firstTooling->serial_number);
+
+        $this->post(route('prestataire.toolings.store'), [
+            'company_id' => $firstCompany->getKey(),
+            'designation' => 'Outillage doublonné',
+            'category' => 'Mesure',
+            'quantity' => 1,
+            'serial_number' => 'out-ser-001',
+        ])->assertSessionHasErrors('serial_number');
 
         $this->post(route('prestataire.toolings.store'), [
             'company_id' => $secondCompany->getKey(),
             'designation' => 'Pince ampèremétrique',
             'category' => 'Électricité',
             'quantity' => 1,
+            'serial_number' => ' OUT-SER-001 ',
         ])->assertRedirect();
         $secondTooling = CompanyTooling::query()->where('company_id', $secondCompany->getKey())->sole();
 
@@ -141,6 +162,7 @@ class CompanyToolingWorkflowTest extends TestCase
             'designation' => 'Quantité invalide',
             'category' => 'Test',
             'quantity' => 0,
+            'serial_number' => 'OUT-SER-INVALID',
         ])->assertSessionHasErrors('quantity');
 
         $this->get(route('prestataire.toolings.index', ['company_id' => $firstCompany->getKey()]))
@@ -174,6 +196,7 @@ class CompanyToolingWorkflowTest extends TestCase
                 'designation' => 'Marteau perforateur',
                 'category' => 'Électroportatif',
                 'quantity' => 1,
+                'serial_number' => 'MARTEAU-PERFORATEUR',
                 'photo' => $photo,
             ])
             ->assertRedirect();
@@ -265,6 +288,7 @@ class CompanyToolingWorkflowTest extends TestCase
                 'designation' => 'Clé plate',
                 'category' => 'Clés',
                 'quantity' => 1,
+                'serial_number' => 'OUT-SER-CLE',
             ])
             ->assertRedirect();
         $tooling = CompanyTooling::query()

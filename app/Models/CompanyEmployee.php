@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable([
     'company_id',
@@ -76,6 +77,11 @@ class CompanyEmployee extends Model
     public function history(): HasMany
     {
         return $this->hasMany(CompanyEmployeeHistory::class)->orderByDesc('created_at');
+    }
+
+    public function bulkEntryRow(): HasOne
+    {
+        return $this->hasOne(CompanyBulkEntryRow::class, 'company_employee_id');
     }
 
     public function isReadyForSubmission(): bool

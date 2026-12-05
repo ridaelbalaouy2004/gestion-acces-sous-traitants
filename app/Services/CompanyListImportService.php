@@ -3,20 +3,26 @@
 namespace App\Services;
 
 use App\Models\Company;
+use App\Models\CompanyBulkEntryBatch;
 use App\Models\CompanyDocument;
+use App\Models\CompanyDocumentVersion;
 use App\Models\CompanyEmployee;
 use App\Models\CompanyEmployeeDocument;
 use App\Models\CompanyMachinery;
 use App\Models\CompanyMachineryDocument;
+use App\Models\CompanyReviewHistory;
 use App\Models\CompanyTooling;
 use App\Models\CompanyToolingDocument;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
@@ -31,156 +37,24 @@ use RuntimeException;
 
 class CompanyListImportService
 {
+    private const PREPARED_IMPORT_ACTION = 'excel_import_prepared';
+
+    private const COMPLETED_IMPORT_ACTION = 'excel_import_completed';
+
     private const MAX_DATA_ROWS = 5000;
 
     private const MAX_COLUMNS = 50;
 
     private const HEADER_SCAN_ROWS = 10;
 
+    public function __construct(private CompanyBulkEntrySchema $bulkEntrySchema) {}
+
     /**
      * @return array<string, array{label: string, required: bool, aliases: array<int, string>}>
      */
     private function fieldDefinitions(string $type): array
     {
-        return match ($type) {
-            CompanyDocument::TYPE_LISTE_PERSONNEL => [
-                'last_name' => [
-                    'label' => 'Nom',
-                    'required' => true,
-                    'aliases' => ['nom', 'last name', 'lastname', 'surname'],
-                ],
-                'first_name' => [
-                    'label' => 'Prénom',
-                    'required' => true,
-                    'aliases' => ['prenom', 'first name', 'firstname', 'given name'],
-                ],
-                'cin' => [
-                    'label' => 'CIN',
-                    'required' => true,
-                    'aliases' => ['cin', 'n cin', 'numero cin', 'numero de cin', 'carte nationale identite'],
-                ],
-                'position' => [
-                    'label' => 'Fonction / poste',
-                    'required' => true,
-                    'aliases' => ['fonction', 'poste', 'fonction poste', 'position', 'job title', 'job'],
-                ],
-                'locker_number' => [
-                    'label' => 'Numéro de cadenas',
-                    'required' => false,
-                    'aliases' => ['numero cadenas', 'numero de cadenas', 'n cadenas', 'cadenas', 'lock number'],
-                ],
-            ],
-            CompanyDocument::TYPE_LISTE_MATERIEL => [
-                'designation' => [
-                    'label' => 'Désignation',
-                    'required' => true,
-                    'aliases' => ['designation', 'nom', 'materiel', 'equipement', 'engin', 'machine'],
-                ],
-                'category' => [
-                    'label' => 'Catégorie',
-                    'required' => true,
-                    'aliases' => ['categorie', 'category'],
-                ],
-                'assignment' => [
-                    'label' => 'Affectation',
-                    'required' => false,
-                    'aliases' => ['affectation', 'chantier', 'destination', 'assignment'],
-                ],
-                'brand' => [
-                    'label' => 'Marque',
-                    'required' => false,
-                    'aliases' => ['marque', 'brand'],
-                ],
-                'model' => [
-                    'label' => 'Modèle',
-                    'required' => false,
-                    'aliases' => ['modele', 'model'],
-                ],
-                'serial_number' => [
-                    'label' => 'Numéro de série',
-                    'required' => false,
-                    'aliases' => ['numero serie', 'numero de serie', 'n serie', 'n de serie', 'serial number', 'serial no', 'serial'],
-                ],
-                'registration_number' => [
-                    'label' => 'Numéro d’immatriculation',
-                    'required' => false,
-                    'aliases' => ['immatriculation', 'numero immatriculation', 'n immatriculation', 'registration number'],
-                ],
-                'commissioned_at' => [
-                    'label' => 'Date de mise en service',
-                    'required' => false,
-                    'aliases' => ['date mise en service', 'date de mise en service', 'mise en service', 'commissioned at'],
-                ],
-                'description' => [
-                    'label' => 'Description',
-                    'required' => false,
-                    'aliases' => ['description', 'details'],
-                ],
-            ],
-            CompanyDocument::TYPE_LISTE_OUTILLAGE => [
-                'designation' => [
-                    'label' => 'Désignation',
-                    'required' => true,
-                    'aliases' => ['designation', 'nom', 'outillage', 'outil', 'materiel', 'equipement'],
-                ],
-                'category' => [
-                    'label' => 'Catégorie',
-                    'required' => true,
-                    'aliases' => ['categorie', 'category'],
-                ],
-                'internal_reference' => [
-                    'label' => 'Référence',
-                    'required' => false,
-                    'aliases' => ['reference', 'ref', 'reference interne', 'code interne', 'code article'],
-                ],
-                'brand' => [
-                    'label' => 'Marque',
-                    'required' => false,
-                    'aliases' => ['marque', 'brand'],
-                ],
-                'model' => [
-                    'label' => 'Modèle',
-                    'required' => false,
-                    'aliases' => ['modele', 'model'],
-                ],
-                'serial_number' => [
-                    'label' => 'Numéro de série',
-                    'required' => false,
-                    'aliases' => ['numero serie', 'numero de serie', 'n serie', 'n de serie', 'serial number', 'serial no', 'serial'],
-                ],
-                'quantity' => [
-                    'label' => 'Quantité',
-                    'required' => true,
-                    'aliases' => ['quantite', 'qte', 'quantity', 'qty', 'nombre'],
-                ],
-                'physical_condition' => [
-                    'label' => 'État physique',
-                    'required' => false,
-                    'aliases' => ['etat', 'etat physique', 'condition', 'physical condition'],
-                ],
-                'acquired_at' => [
-                    'label' => 'Date d’acquisition',
-                    'required' => false,
-                    'aliases' => ['date acquisition', 'date d acquisition', 'acquired at'],
-                ],
-                'location' => [
-                    'label' => 'Emplacement',
-                    'required' => false,
-                    'aliases' => ['emplacement', 'localisation', 'lieu', 'location'],
-                ],
-                'description' => [
-                    'label' => 'Description',
-                    'required' => false,
-                    'aliases' => ['description', 'details'],
-                ],
-                'observations' => [
-                    'label' => 'Observations',
-                    'required' => false,
-                    'aliases' => ['observation', 'observations', 'remarques', 'notes'],
-                ],
-            ],
-            default => [],
-        };
+        return $this->bulkEntrySchema->definitionsForDocumentType($type);
     }
 
     public function supportsType(string $type): bool
@@ -194,10 +68,312 @@ class CompanyListImportService
             && in_array(mb_strtolower((string) $file->guessExtension()), ['xls', 'xlsx'], true);
     }
 
+    /**
+     * @return array<string, mixed>
+     */
+    public function previewUpload(Company $company, string $type, UploadedFile $file): array
+    {
+        if (! $this->isSpreadsheetUpload($type, $file)) {
+            throw ValidationException::withMessages([
+                'file' => 'Le fichier doit être un classeur Excel compatible avec la liste du personnel.',
+            ]);
+        }
+
+        $extension = mb_strtolower((string) $file->guessExtension());
+        $temporaryPath = $file->storeAs(
+            'bulk-entry-previews',
+            Str::uuid().'.'.$extension,
+            'documents_private',
+        );
+
+        if (! is_string($temporaryPath)) {
+            throw new RuntimeException('Le fichier Excel n’a pas pu être préparé pour son aperçu.');
+        }
+
+        $document = new CompanyDocument([
+            'company_id' => $company->getKey(),
+            'type' => $type,
+            'file_path' => $temporaryPath,
+            'file_name' => basename($file->getClientOriginalName()),
+        ]);
+
+        try {
+            return $this->preview($company, $document);
+        } finally {
+            if (! Storage::disk('documents_private')->delete($temporaryPath)) {
+                throw new RuntimeException('Le fichier temporaire de l’aperçu Excel n’a pas pu être supprimé.');
+            }
+        }
+    }
+
     public function isSpreadsheetDocument(CompanyDocument $document): bool
     {
         return $this->supportsType($document->type)
             && in_array(mb_strtolower(pathinfo((string) $document->file_path, PATHINFO_EXTENSION)), ['xls', 'xlsx'], true);
+    }
+
+    private function isBulkEntryVersion(
+        CompanyDocument $document,
+        CompanyDocumentVersion $version,
+    ): bool {
+        $module = $this->bulkEntrySchema->moduleForDocumentType($document->type);
+
+        if ($module === null) {
+            return false;
+        }
+
+        return $version->bulkEntryBatches()
+            ->where('company_id', $document->company_id)
+            ->where('source_document_id', $document->getKey())
+            ->where('module', $module)
+            ->exists()
+            || $document->reviewHistory()
+                ->where('action', 'document_updated')
+                ->whereNotNull('metadata->bulk_entry_batch_id')
+                ->where('metadata->version', $version->version)
+                ->exists();
+    }
+
+    public function isBulkEntryDocument(CompanyDocument $document): bool
+    {
+        $version = $document->currentVersionData();
+
+        return $version !== null && $this->isBulkEntryVersion($document, $version);
+    }
+
+    public function isBulkEntryEmployeeDocument(CompanyDocument $document): bool
+    {
+        return $this->isBulkEntryDocument($document);
+    }
+
+    public function supportsDocument(CompanyDocument $document): bool
+    {
+        return $this->isSpreadsheetDocument($document) && filled($document->file_path);
+    }
+
+    /**
+     * @return array{mapping: array<string, string|null>, selected_rows: array<int, int>}|null
+     */
+    public function preparedSelection(CompanyDocument $document): ?array
+    {
+        $version = $document->versions()
+            ->where('is_current', true)
+            ->orderByDesc('version')
+            ->first();
+
+        if ($version === null) {
+            return null;
+        }
+
+        $prepared = $this->importHistoryForVersion(
+            $document->company->reviewHistory(),
+            $document,
+            (int) $version->getKey(),
+            self::PREPARED_IMPORT_ACTION,
+        );
+        $metadata = $prepared?->metadata;
+
+        if (! is_array($metadata) || ! is_array($metadata['mapping'] ?? null) || ! is_array($metadata['selected_rows'] ?? null)) {
+            return null;
+        }
+
+        return [
+            'mapping' => $metadata['mapping'],
+            'selected_rows' => array_map('intval', $metadata['selected_rows']),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $mapping
+     * @param  array<int, int|string>  $selectedRows
+     */
+    public function prepare(
+        Company $company,
+        CompanyDocument $document,
+        User $actor,
+        array $mapping,
+        array $selectedRows,
+        string $sourceHash,
+    ): void {
+        DB::transaction(function () use ($company, $document, $actor, $mapping, $selectedRows, $sourceHash): void {
+            $lockedCompany = Company::query()
+                ->whereKey($company->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $lockedDocument = CompanyDocument::query()
+                ->whereKey($document->getKey())
+                ->where('company_id', $lockedCompany->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedDocument->status !== CompanyDocument::STATUS_PENDING) {
+                throw ValidationException::withMessages([
+                    'import' => 'Le document doit être en attente de validation pour soumettre les lignes Excel.',
+                ]);
+            }
+
+            if (! $this->supportsDocument($lockedDocument)) {
+                throw ValidationException::withMessages([
+                    'import' => 'Ce document ne prend pas en charge l’importation Excel.',
+                ]);
+            }
+
+            $version = $lockedDocument->versions()
+                ->where('is_current', true)
+                ->orderByDesc('version')
+                ->lockForUpdate()
+                ->first();
+
+            if ($version === null || $version->file_path !== $lockedDocument->file_path) {
+                throw ValidationException::withMessages([
+                    'import' => 'La version Excel courante est introuvable. Actualisez l’aperçu avant de soumettre.',
+                ]);
+            }
+
+            $selection = $this->validatedSelection(
+                $lockedCompany,
+                $lockedDocument,
+                $mapping,
+                $selectedRows,
+                $sourceHash,
+            );
+
+            if ($this->importHistoryForVersion(
+                $lockedCompany->reviewHistory(),
+                $lockedDocument,
+                (int) $version->getKey(),
+                self::COMPLETED_IMPORT_ACTION,
+            ) !== null) {
+                throw ValidationException::withMessages([
+                    'import' => 'Cette version Excel a déjà été importée.',
+                ]);
+            }
+
+            $metadata = [
+                'source_document_version_id' => (int) $version->getKey(),
+                'source_hash' => $sourceHash,
+                'mapping' => $mapping,
+                'selected_rows' => $selection['selected_rows'],
+            ];
+            $prepared = $this->importHistoryForVersion(
+                $lockedCompany->reviewHistory(),
+                $lockedDocument,
+                (int) $version->getKey(),
+                self::PREPARED_IMPORT_ACTION,
+            );
+
+            if ($prepared === null) {
+                $lockedCompany->reviewHistory()->create([
+                    'company_document_id' => $lockedDocument->getKey(),
+                    'user_id' => $actor->getKey(),
+                    'action' => self::PREPARED_IMPORT_ACTION,
+                    'from_status' => CompanyDocument::STATUS_PENDING,
+                    'to_status' => CompanyDocument::STATUS_PENDING,
+                    'reason' => 'Sélection des lignes Excel soumise à validation du Gestionnaire.',
+                    'metadata' => $metadata,
+                ]);
+
+                return;
+            }
+
+            $prepared->update([
+                'user_id' => $actor->getKey(),
+                'reason' => 'Sélection des lignes Excel soumise à validation du Gestionnaire.',
+                'metadata' => $metadata,
+            ]);
+        });
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function importPrepared(
+        Company $company,
+        CompanyDocument $document,
+        User $actor,
+    ): ?array {
+        return DB::transaction(function () use ($company, $document, $actor): ?array {
+            $lockedCompany = Company::query()
+                ->whereKey($company->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $lockedDocument = CompanyDocument::query()
+                ->whereKey($document->getKey())
+                ->where('company_id', $lockedCompany->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (! $this->supportsDocument($lockedDocument)) {
+                return null;
+            }
+
+            $version = $lockedDocument->versions()
+                ->where('is_current', true)
+                ->orderByDesc('version')
+                ->lockForUpdate()
+                ->first();
+
+            if ($version === null || $version->file_path !== $lockedDocument->file_path) {
+                throw ValidationException::withMessages([
+                    'import' => 'La version Excel courante est introuvable.',
+                ]);
+            }
+
+            if ($this->isBulkEntryVersion($lockedDocument, $version)) {
+                return null;
+            }
+
+            if ($this->importHistoryForVersion(
+                $lockedCompany->reviewHistory(),
+                $lockedDocument,
+                (int) $version->getKey(),
+                self::COMPLETED_IMPORT_ACTION,
+            ) !== null) {
+                throw ValidationException::withMessages([
+                    'import' => 'Cette version Excel a déjà été importée.',
+                ]);
+            }
+
+            $prepared = $this->importHistoryForVersion(
+                $lockedCompany->reviewHistory(),
+                $lockedDocument,
+                (int) $version->getKey(),
+                self::PREPARED_IMPORT_ACTION,
+            );
+
+            if ($prepared === null || ! is_array($prepared->metadata)) {
+                throw ValidationException::withMessages([
+                    'import' => 'Soumettez d’abord l’aperçu Excel avant de valider ce document.',
+                ]);
+            }
+
+            $metadata = $prepared->metadata;
+            $summary = $this->import(
+                $lockedCompany,
+                $lockedDocument,
+                $actor,
+                $metadata['mapping'] ?? [],
+                $metadata['selected_rows'] ?? [],
+                $metadata['source_hash'] ?? '',
+            );
+
+            $lockedCompany->reviewHistory()->create([
+                'company_document_id' => $lockedDocument->getKey(),
+                'user_id' => $actor->getKey(),
+                'action' => self::COMPLETED_IMPORT_ACTION,
+                'from_status' => CompanyDocument::STATUS_PENDING,
+                'to_status' => CompanyDocument::STATUS_PENDING,
+                'reason' => 'Importation des lignes Excel après validation du document.',
+                'metadata' => [
+                    'source_document_version_id' => (int) $version->getKey(),
+                    'created_count' => $summary['created_count'],
+                    'duplicate_count' => $summary['duplicate_count'],
+                    'rejected_count' => $summary['rejected_count'],
+                ],
+            ]);
+
+            return $summary;
+        });
     }
 
     public function hasImportedData(Company $company, CompanyDocument $document): bool
@@ -275,6 +451,116 @@ class CompanyListImportService
             'columns' => $columns,
             'rows' => $rows,
         ];
+    }
+
+    /**
+     * @return Collection<int, CompanyEmployee|CompanyMachinery|CompanyTooling>
+     */
+    public function importedRecordsForManagement(Company $company, CompanyDocument $document): Collection
+    {
+        if (! $this->isEligibleDocument($company, $document)
+            || ! Storage::disk('documents_private')->exists($document->file_path)) {
+            return collect();
+        }
+
+        return $this->importedRecordsQuery($company, $document)
+            ->with('history.user:id,name')
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function updateImportedRecord(
+        Company $company,
+        CompanyDocument $document,
+        int $recordId,
+        User $actor,
+        array $data,
+    ): void {
+        DB::transaction(function () use ($company, $document, $recordId, $actor, $data): void {
+            $record = $this->importedRecordsQuery($company, $document)
+                ->whereKey($recordId)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $module = $this->bulkEntrySchema->moduleForDocumentType($document->type);
+            abort_unless($module !== null, 404);
+            $rules = $this->bulkEntrySchema->rules($module);
+            $uniqueField = match ($module) {
+                CompanyBulkEntryBatch::MODULE_EMPLOYEES => 'cin',
+                CompanyBulkEntryBatch::MODULE_MACHINERY,
+                CompanyBulkEntryBatch::MODULE_TOOLING => 'serial_number',
+                default => null,
+            };
+
+            if ($uniqueField !== null) {
+                $table = match ($module) {
+                    CompanyBulkEntryBatch::MODULE_EMPLOYEES => 'company_employees',
+                    CompanyBulkEntryBatch::MODULE_MACHINERY => 'company_machinery',
+                    CompanyBulkEntryBatch::MODULE_TOOLING => 'company_toolings',
+                };
+                $rules[$uniqueField][] = Rule::unique($table, $uniqueField)
+                    ->where('company_id', $company->getKey())
+                    ->ignore($recordId);
+            }
+
+            $validated = Validator::make(
+                $this->bulkEntrySchema->normalize($module, $data),
+                $rules,
+            )->validate();
+            $before = $record->only(array_keys($rules));
+            $record->fill($validated);
+            $changed = $record->getDirty();
+
+            if ($changed === []) {
+                return;
+            }
+
+            $record->save();
+            $record->history()->create([
+                'user_id' => $actor->getKey(),
+                'action' => 'excel_import_row_corrected',
+                'from_status' => $record->status,
+                'to_status' => $record->status,
+                'reason' => 'Correction de la ligne depuis la gestion du document Excel.',
+                'metadata' => [
+                    'source_document_id' => $document->getKey(),
+                    'source_document_path' => $document->file_path,
+                    'before' => array_intersect_key($before, $changed),
+                    'after' => $changed,
+                ],
+            ]);
+        });
+    }
+
+    public function removeImportedRecord(
+        Company $company,
+        CompanyDocument $document,
+        int $recordId,
+        User $actor,
+    ): void {
+        DB::transaction(function () use ($company, $document, $recordId, $actor): void {
+            $record = $this->importedRecordsQuery($company, $document)
+                ->whereKey($recordId)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $module = $this->bulkEntrySchema->moduleForDocumentType($document->type);
+            abort_unless($module !== null, 404);
+            $fields = array_keys($this->bulkEntrySchema->rules($module));
+            $record->history()->create([
+                'user_id' => $actor->getKey(),
+                'action' => 'excel_import_row_removed',
+                'from_status' => $record->status,
+                'to_status' => $record->status,
+                'reason' => 'Retrait de cette liste Excel uniquement; la fiche métier est conservée.',
+                'metadata' => [
+                    'source_document_id' => $document->getKey(),
+                    'source_document_path' => $document->file_path,
+                    'old_data' => $record->only($fields),
+                ],
+            ]);
+        });
     }
 
     /**
@@ -458,7 +744,7 @@ class CompanyListImportService
      * @param  array<int, int|string>  $selectedRows
      * @return array<string, mixed>
      */
-    public function import(
+    private function import(
         Company $company,
         CompanyDocument $document,
         User $actor,
@@ -466,40 +752,10 @@ class CompanyListImportService
         array $selectedRows,
         string $sourceHash,
     ): array {
-        $preview = $this->preview($company, $document, $mapping);
-
-        if ($preview['fatal_error'] !== null) {
-            throw ValidationException::withMessages(['import' => $preview['fatal_error']]);
-        }
-
-        if ($preview['mapping_errors'] !== []) {
-            throw ValidationException::withMessages(['mapping' => $preview['mapping_errors'][0]]);
-        }
-
-        if (! hash_equals($preview['source_hash'], $sourceHash)) {
-            throw ValidationException::withMessages([
-                'source_hash' => 'Le fichier a changé depuis l’aperçu. Vérifiez à nouveau les lignes avant de confirmer.',
-            ]);
-        }
-
-        $selectedRowNumbers = array_values(array_unique(array_map('intval', $selectedRows)));
+        $selection = $this->validatedSelection($company, $document, $mapping, $selectedRows, $sourceHash);
+        $preview = $selection['preview'];
+        $selectedRowNumbers = $selection['selected_rows'];
         $rowsByNumber = collect($preview['rows'])->keyBy('excel_row');
-
-        foreach ($selectedRowNumbers as $rowNumber) {
-            $row = $rowsByNumber->get($rowNumber);
-
-            if ($row === null || $row['errors'] !== []) {
-                throw ValidationException::withMessages([
-                    'selected_rows' => 'La sélection contient une ligne invalide ou absente de l’aperçu.',
-                ]);
-            }
-        }
-
-        if ($selectedRowNumbers === []) {
-            throw ValidationException::withMessages([
-                'selected_rows' => 'Sélectionnez au moins une ligne valide à importer.',
-            ]);
-        }
 
         $summary = DB::transaction(function () use (
             $company,
@@ -573,6 +829,73 @@ class CompanyListImportService
         });
 
         return $summary;
+    }
+
+    /**
+     * @param  array<string, mixed>  $mapping
+     * @param  array<int, int|string>  $selectedRows
+     * @return array{preview: array<string, mixed>, selected_rows: array<int, int>}
+     */
+    private function validatedSelection(
+        Company $company,
+        CompanyDocument $document,
+        array $mapping,
+        array $selectedRows,
+        string $sourceHash,
+    ): array {
+        $preview = $this->preview($company, $document, $mapping);
+
+        if ($preview['fatal_error'] !== null) {
+            throw ValidationException::withMessages(['import' => $preview['fatal_error']]);
+        }
+
+        if ($preview['mapping_errors'] !== []) {
+            throw ValidationException::withMessages(['mapping' => $preview['mapping_errors'][0]]);
+        }
+
+        if (! hash_equals((string) $preview['source_hash'], $sourceHash)) {
+            throw ValidationException::withMessages([
+                'source_hash' => 'Le fichier a changé depuis l’aperçu. Vérifiez à nouveau les lignes avant de soumettre.',
+            ]);
+        }
+
+        $selectedRowNumbers = array_values(array_unique(array_map('intval', $selectedRows)));
+        $rowsByNumber = collect($preview['rows'])->keyBy('excel_row');
+
+        foreach ($selectedRowNumbers as $rowNumber) {
+            $row = $rowsByNumber->get($rowNumber);
+
+            if ($row === null || $row['errors'] !== []) {
+                throw ValidationException::withMessages([
+                    'selected_rows' => 'La sélection contient une ligne invalide ou absente de l’aperçu.',
+                ]);
+            }
+        }
+
+        if ($selectedRowNumbers === []) {
+            throw ValidationException::withMessages([
+                'selected_rows' => 'Sélectionnez au moins une ligne valide à soumettre.',
+            ]);
+        }
+
+        return [
+            'preview' => $preview,
+            'selected_rows' => $selectedRowNumbers,
+        ];
+    }
+
+    private function importHistoryForVersion(
+        HasMany $history,
+        CompanyDocument $document,
+        int $versionId,
+        string $action,
+    ): ?CompanyReviewHistory {
+        return $history
+            ->where('company_document_id', $document->getKey())
+            ->where('action', $action)
+            ->where('metadata->source_document_version_id', $versionId)
+            ->orderByDesc('id')
+            ->first();
     }
 
     /**
@@ -743,71 +1066,15 @@ class CompanyListImportService
      */
     private function validateRow(string $type, array &$values): array
     {
-        if (array_key_exists('cin', $values) && is_string($values['cin'])) {
-            $values['cin'] = Str::upper(trim($values['cin']));
+        $module = $this->bulkEntrySchema->moduleForDocumentType($type);
+
+        if ($module === null) {
+            return ['Ce type de document ne prend pas en charge les lignes d’importation.'];
         }
 
-        if (array_key_exists('quantity', $values) && is_numeric($values['quantity'])) {
-            $quantity = (float) $values['quantity'];
+        $values = $this->bulkEntrySchema->normalize($module, $values);
 
-            if (floor($quantity) === $quantity) {
-                $values['quantity'] = (string) (int) $quantity;
-            }
-        }
-
-        $rules = match ($type) {
-            CompanyDocument::TYPE_LISTE_PERSONNEL => [
-                'last_name' => ['required', 'string', 'max:100'],
-                'first_name' => ['required', 'string', 'max:100'],
-                'cin' => ['required', 'string', 'max:50'],
-                'position' => ['required', 'string', 'max:255'],
-                'locker_number' => ['nullable', 'string', 'max:50'],
-            ],
-            CompanyDocument::TYPE_LISTE_MATERIEL => [
-                'designation' => ['required', 'string', 'max:150'],
-                'category' => ['required', 'string', 'max:100'],
-                'assignment' => ['nullable', 'string', 'max:255'],
-                'brand' => ['nullable', 'string', 'max:100'],
-                'model' => ['nullable', 'string', 'max:100'],
-                'serial_number' => ['nullable', 'string', 'max:100'],
-                'registration_number' => ['nullable', 'string', 'max:100'],
-                'commissioned_at' => ['nullable', 'date'],
-                'description' => ['nullable', 'string', 'max:5000'],
-            ],
-            CompanyDocument::TYPE_LISTE_OUTILLAGE => [
-                'designation' => ['required', 'string', 'max:150'],
-                'category' => ['required', 'string', 'max:100'],
-                'internal_reference' => ['nullable', 'string', 'max:100'],
-                'brand' => ['nullable', 'string', 'max:100'],
-                'model' => ['nullable', 'string', 'max:100'],
-                'serial_number' => ['nullable', 'string', 'max:100'],
-                'quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
-                'physical_condition' => ['nullable', 'in:new,good,average,damaged'],
-                'acquired_at' => ['nullable', 'date'],
-                'location' => ['nullable', 'string', 'max:255'],
-                'description' => ['nullable', 'string', 'max:5000'],
-                'observations' => ['nullable', 'string', 'max:5000'],
-            ],
-            default => [],
-        };
-        $messages = [
-            'last_name.required' => 'Le nom est obligatoire.',
-            'first_name.required' => 'Le prénom est obligatoire.',
-            'cin.required' => 'CIN obligatoire.',
-            'position.required' => 'La fonction / le poste est obligatoire.',
-            'designation.required' => 'La désignation est obligatoire.',
-            'category.required' => 'La catégorie est obligatoire.',
-            'quantity.required' => 'La quantité est obligatoire.',
-            'quantity.integer' => 'La quantité doit être un nombre entier.',
-            'quantity.min' => 'La quantité doit être supérieure ou égale à 1.',
-            'quantity.max' => 'La quantité ne peut pas dépasser 1 000 000.',
-            'physical_condition.in' => 'L’état physique doit être new, good, average ou damaged.',
-            'commissioned_at.date' => 'La date de mise en service est invalide.',
-            'acquired_at.date' => 'La date d’acquisition est invalide.',
-        ];
-        $validator = Validator::make($values, $rules, $messages);
-
-        return $validator->errors()->all();
+        return $this->bulkEntrySchema->errors($module, $values);
     }
 
     /**
@@ -870,7 +1137,7 @@ class CompanyListImportService
 
             $existingCins = CompanyEmployee::query()
                 ->where('company_id', $company->getKey())
-                ->whereIn(DB::raw('UPPER(cin)'), $cins)
+                ->whereIn(DB::raw('UPPER(TRIM(cin))'), $cins)
                 ->pluck('cin');
 
             foreach ($existingCins as $cin) {
@@ -904,7 +1171,7 @@ class CompanyListImportService
                 ->where('company_id', $company->getKey())
                 ->where(function (Builder $query) use ($serialNumbers, $references): void {
                     if ($serialNumbers !== []) {
-                        $query->whereIn(DB::raw('UPPER(serial_number)'), $serialNumbers);
+                        $query->whereIn(DB::raw('UPPER(TRIM(serial_number))'), $serialNumbers);
                     }
 
                     if ($references !== []) {
@@ -931,7 +1198,7 @@ class CompanyListImportService
             ->where('company_id', $company->getKey())
             ->where(function (Builder $query) use ($serialNumbers, $references): void {
                 if ($serialNumbers !== []) {
-                    $query->whereIn(DB::raw('UPPER(serial_number)'), $serialNumbers);
+                    $query->whereIn(DB::raw('UPPER(TRIM(serial_number))'), $serialNumbers);
                 }
 
                 if ($references !== []) {
@@ -1138,7 +1405,7 @@ class CompanyListImportService
                 });
         };
 
-        return match ($document->type) {
+        $query = match ($document->type) {
             CompanyDocument::TYPE_LISTE_PERSONNEL => CompanyEmployee::query()
                 ->where('company_id', $company->getKey())
                 ->whereHas('history', $historyConstraint),
@@ -1150,6 +1417,10 @@ class CompanyListImportService
                 ->whereHas('history', $historyConstraint),
             default => throw new RuntimeException('Le type de document ne prend pas en charge les données Excel.'),
         };
+
+        return $query->whereDoesntHave('history', fn (Builder $historyQuery) => $historyQuery
+            ->where('action', 'excel_import_row_removed')
+            ->where('metadata->source_document_id', $document->getKey()));
     }
 
     private function displayCellValue(Worksheet $worksheet, string $column, int $row): string

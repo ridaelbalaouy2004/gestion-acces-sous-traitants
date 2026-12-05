@@ -45,9 +45,9 @@
                     default => ['Déposé', 'bg-emerald-100 text-emerald-900'],
                 };
             @endphp
-            <div class="flex min-w-0 items-start gap-2">
+            <div class="flex min-w-0 items-stretch gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
                 @if ($document->exists && $document->status === \App\Models\CompanyDocument::STATUS_PENDING && auth()->user()->hasPermission('entreprises.validate'))
-                    <label class="mt-3 inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700">
+                    <label class="inline-flex shrink-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-center text-xs font-semibold text-slate-700">
                         <input
                             type="checkbox"
                             name="document_ids[]"
@@ -59,19 +59,11 @@
                         Sélectionner
                     </label>
                 @endif
-            <details name="delegated-company-documents-{{ $record->id }}" class="group/document min-w-0 flex-1 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
-                <summary class="flex cursor-pointer list-none items-center justify-between gap-3 p-4 transition hover:bg-[#f5faf6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] marker:hidden">
-                    <span class="min-w-0 break-words text-sm font-semibold text-slate-900">{{ $document->displayLabel() }}</span>
-                    <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/document:rotate-180" aria-hidden="true">
-                        <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                </summary>
-                <div class="space-y-4 border-t border-slate-200 p-4">
-                <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div>
-                        <p class="mt-1 text-xs text-slate-500">Obligatoire pour la validation de l’entreprise</p>
-                        <p class="mt-1 truncate max-w-[200px] sm:max-w-xs block text-xs text-slate-500" title="{{ $document->file_name ?: 'Aucun fichier' }}">{{ $document->file_name ?: 'Aucun fichier' }}</p>
-                        <div class="mt-2 flex flex-wrap items-center gap-2">
+            <details name="delegated-company-documents-{{ $record->id }}" class="group/document min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <summary class="flex cursor-pointer list-none items-center justify-between gap-3 p-4 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 marker:hidden">
+                    <span class="min-w-0 space-y-2">
+                        <span class="block break-words text-sm font-semibold text-slate-900">{{ $document->displayLabel() }}</span>
+                        <span class="flex flex-wrap items-center gap-2">
                             <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $fileStatusClasses }}">{{ $fileStatusLabel }}</span>
                             <span class="inline-flex rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide
                                 @switch($document->status)
@@ -82,7 +74,17 @@
                                 @endswitch">
                                 {{ $document->status }}
                             </span>
-                        </div>
+                        </span>
+                    </span>
+                    <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/document:rotate-180" aria-hidden="true">
+                        <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </summary>
+                <div class="space-y-4 border-t border-slate-200 bg-slate-50/60 p-4 sm:p-5">
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                        <p class="mt-1 text-xs text-slate-500">Obligatoire pour la validation de l’entreprise</p>
+                        <p class="mt-1 truncate max-w-[200px] sm:max-w-xs block text-xs text-slate-500" title="{{ $document->file_name ?: 'Aucun fichier' }}">{{ $document->file_name ?: 'Aucun fichier' }}</p>
                     </div>
                 </div>
                 <div class="mt-4 flex flex-wrap gap-2">
@@ -90,7 +92,10 @@
                         @include('shared.private-document-actions', [
                             'previewUrl' => in_array($document->mime_type, ['application/pdf', 'image/jpeg', 'image/png'], true)
                                 ? route($previewRoute, [$record, $document])
-                                : null,
+                                : ($kind === 'company'
+                                    && in_array($document->getKey(), $excelPreviewDocumentIds ?? [], true)
+                                        ? route('gestionnaire.delegated.companies.documents.import-preview', [$prestataire, $record, $document])
+                                        : null),
                             'downloadUrl' => route($downloadRoute, [$record, $document]),
                             'fileName' => $document->file_name,
                             'excelDataUrl' => $kind === 'company'
@@ -104,9 +109,9 @@
                 </div>
                 @include('shared.document-rejection-reason', ['document' => $document])
                 @if ($document->exists && $document->status === \App\Models\CompanyDocument::STATUS_PENDING)
-                    <div class="mt-5 flex flex-col gap-5 border-t border-slate-200 pt-4">
+                    <div class="mt-5 grid gap-4 border-t border-slate-200 pt-4 lg:grid-cols-2">
                         @if (auth()->user()->hasPermission('entreprises.validate'))
-                            <form method="POST" action="{{ route('gestionnaire.delegated.companies.documents.approve', [$prestataire, $record, $document]) }}">
+                            <form method="POST" action="{{ route('gestionnaire.delegated.companies.documents.approve', [$prestataire, $record, $document]) }}" class="rounded-xl border border-slate-200 bg-white p-4">
                                 @csrf
                                 <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#164f43] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#123e36]">
                                     Valider ce document
@@ -114,7 +119,7 @@
                             </form>
                         @endif
                         @if (auth()->user()->hasPermission('entreprises.reject'))
-                            <form method="POST" action="{{ route('gestionnaire.delegated.companies.documents.reject', [$prestataire, $record, $document]) }}" class="max-w-2xl">
+                            <form method="POST" action="{{ route('gestionnaire.delegated.companies.documents.reject', [$prestataire, $record, $document]) }}" class="max-w-2xl rounded-xl border border-slate-200 bg-white p-4">
                                 @csrf
                                 <label for="delegated-company-document-reason-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">
                                     Motif du rejet <span class="text-red-600" aria-hidden="true">*</span>
@@ -136,7 +141,7 @@
                         @endif
                     </div>
                 @endif
-                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-4 space-y-3">
+                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                     @csrf
                     <x-file-upload
                         name="document"
@@ -151,6 +156,47 @@
                     @endif
                     <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#164f43] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#123e36] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164f43]">Téléverser / remplacer</button>
                 </form>
+                @if (
+                    $document->type === \App\Models\CompanyDocument::TYPE_LISTE_PERSONNEL
+                    && auth()->user()->hasPermission('employees.view')
+                )
+                    <section class="mt-5 space-y-3 border-t border-slate-200 pt-4">
+                        <div>
+                            <h3 class="text-sm font-semibold text-slate-900">Listes de personnel à examiner</h3>
+                            <p class="mt-1 text-xs text-slate-600">Cette liste de travail reste distincte du fichier documentaire déposé.</p>
+                        </div>
+                        @forelse ($record->bulkEntryBatches as $batch)
+                            <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+                                <div>
+                                    <p class="text-sm font-semibold text-slate-800">{{ $batch->source === 'excel' ? 'Import Excel' : 'Saisie manuelle' }}</p>
+                                    <p class="mt-0.5 text-xs text-slate-600">
+                                        {{ $batch->rows_count }} ligne(s)
+                                        · {{ str_replace('_', ' ', ucfirst($batch->status)) }}
+                                    </p>
+                                    @if (filled($batch->source_file_name))
+                                        <p class="mt-0.5 text-xs text-slate-500">{{ $batch->source_file_name }}</p>
+                                    @endif
+                                    @if ($batch->source_document_id === null)
+                                        <p class="mt-1 text-xs font-semibold text-amber-800">Ancienne liste non rattachée au document</p>
+                                    @endif
+                                </div>
+                                <div class="flex flex-wrap gap-2">
+                                    <a href="{{ route('gestionnaire.employees.bulk.show', $batch) }}" class="inline-flex min-h-9 items-center rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">Examiner</a>
+                                    @if ($batch->approved_rows_count > 0 && auth()->user()->hasPermission('employees.download'))
+                                        <a href="{{ route('gestionnaire.employees.bulk.export-approved', $batch) }}" class="inline-flex min-h-9 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">Exporter les lignes approuvées</a>
+                                    @endif
+                                </div>
+                            </div>
+                        @empty
+                            <p class="text-sm text-slate-600">Aucune liste soumise n’est liée à ce document.</p>
+                        @endforelse
+                    </section>
+                    @include('shared.bulk-entry.personnel-document-preview', [
+                        'document' => $document,
+                        'rows' => $employeeBulkEntryPreviewRows,
+                        'columns' => $employeeBulkEntryPreviewColumns,
+                    ])
+                @endif
                 </div>
             </details>
             </div>
@@ -161,7 +207,7 @@
             id="delegated-company-document-form-{{ $record->id }}"
             method="POST"
             action="{{ route('gestionnaire.delegated.companies.documents.approve-selected', [$prestataire, $record]) }}"
-            class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3"
+            class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm"
         >
             @csrf
             <p class="text-sm text-slate-600">Sélectionnez les documents en attente de ce Prestataire.</p>
@@ -205,7 +251,7 @@
     ])
 @elseif ($kind === 'employee')
     <section class="space-y-4" data-bulk-document-approval>
-        <div class="flex items-start justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div>
                 <h3 class="text-lg font-bold text-slate-900">Documents de l’employé</h3>
                 <p class="mt-1 text-sm text-slate-600">Le statut de chaque document est indépendant de celui de l’employé.</p>
@@ -217,13 +263,14 @@
                 $requiresExpirationDate = \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type);
             @endphp
             <details name="delegated-employee-documents-{{ $record->id }}" class="group/document overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 transition hover:bg-[#f5faf6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] sm:px-6 marker:hidden">
+                <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-6 marker:hidden">
                     <span class="min-w-0 break-words font-semibold text-slate-900">{{ $document->displayLabel() }}</span>
+                    @include('shared.company-employees.status', ['status' => $document->status])
                     <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/document:rotate-180" aria-hidden="true">
                         <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
                 </summary>
-                <div class="space-y-4 border-t border-slate-100 p-5 sm:p-6">
+                <div class="space-y-4 border-t border-slate-100 bg-slate-50/60 p-4 sm:p-5">
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                         <p class="mt-1 text-sm text-slate-500">
@@ -237,27 +284,24 @@
                             @endif
                         </p>
                     </div>
-                    <div class="flex flex-wrap items-center gap-2">
-                        @if (
-                            $document->status === \App\Models\CompanyEmployeeDocument::STATUS_PENDING
-                            && $company->status === \App\Models\Company::STATUS_VALIDATED
-                            && auth()->user()->hasPermission('employees.validate')
-                        )
-                            <label class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">
-                                <input
-                                    type="checkbox"
-                                    name="document_ids[]"
-                                    value="{{ $document->getKey() }}"
-                                    form="delegated-employee-document-form-{{ $record->id }}"
-                                    data-bulk-document-checkbox
-                                    class="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
-                                >
-                                Sélectionner
-                            </label>
-                        @endif
-                        @include('shared.company-employees.status', ['status' => $document->status])
-                    </div>
                 </div>
+                @if (
+                    $document->status === \App\Models\CompanyEmployeeDocument::STATUS_PENDING
+                    && $company->status === \App\Models\Company::STATUS_VALIDATED
+                    && auth()->user()->hasPermission('employees.validate')
+                )
+                    <label class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">
+                        <input
+                            type="checkbox"
+                            name="document_ids[]"
+                            value="{{ $document->getKey() }}"
+                            form="delegated-employee-document-form-{{ $record->id }}"
+                            data-bulk-document-checkbox
+                            class="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-700"
+                        >
+                        Sélectionner pour validation multiple
+                    </label>
+                @endif
                 @if ($document->file_path)
                     <div class="mt-4 flex flex-wrap items-center gap-3">
                         @include('shared.private-document-actions', [
@@ -279,12 +323,13 @@
                     $document->status === \App\Models\CompanyEmployeeDocument::STATUS_PENDING
                     && (auth()->user()->hasPermission('employees.validate') || auth()->user()->hasPermission('employees.reject'))
                 )
-                    <div class="flex flex-col gap-5 border-t border-slate-100 pt-5">
+                    <div class="grid gap-4 border-t border-slate-100 pt-5 lg:grid-cols-2">
                         @if (auth()->user()->hasPermission('employees.validate'))
                             @if ($company->status === \App\Models\Company::STATUS_VALIDATED)
                                 <form
                                     method="POST"
                                     action="{{ route('gestionnaire.delegated.employees.documents.approve', [$prestataire, $record, $document]) }}"
+                                    class="rounded-xl border border-slate-200 bg-white p-4"
                                 >
                                     @csrf
                                     <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
@@ -292,17 +337,19 @@
                                     </button>
                                 </form>
                             @else
-                                <button type="button" disabled class="inline-flex min-h-10 cursor-not-allowed items-center justify-center rounded-lg bg-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-600">
-                                    Valider ce document
-                                </button>
-                                <p class="text-sm text-amber-900">La validation de cette ressource est impossible tant que l’entreprise associée n’est pas validée.</p>
+                                <div class="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                                    <button type="button" disabled class="inline-flex min-h-10 cursor-not-allowed items-center justify-center rounded-lg bg-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-600">
+                                        Valider ce document
+                                    </button>
+                                    <p class="text-sm text-amber-900">La validation de cette ressource est impossible tant que l’entreprise associée n’est pas validée.</p>
+                                </div>
                             @endif
                         @endif
                         @if (auth()->user()->hasPermission('employees.reject'))
                             <form
                                 method="POST"
                                 action="{{ route('gestionnaire.delegated.employees.documents.reject', [$prestataire, $record, $document]) }}"
-                                class="max-w-2xl"
+                                class="max-w-2xl rounded-xl border border-slate-200 bg-white p-4"
                             >
                                 @csrf
                                 <label for="delegated-document-reason-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">
@@ -325,7 +372,7 @@
                         @endif
                     </div>
                 @endif
-                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                     @csrf
                     <div class="grid gap-4 {{ $requiresExpirationDate ? 'sm:grid-cols-2' : '' }}">
                         <div>
@@ -374,7 +421,7 @@
     </section>
 @elseif (in_array($kind, ['machinery', 'tooling'], true))
     <section class="space-y-4">
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             @if ($kind === 'machinery')
                 <h3 class="text-lg font-bold text-slate-900">Documents de l’engin</h3>
             @else
@@ -395,13 +442,18 @@
                 $requiresExpirationDate = \App\DocumentExpirationPolicy::requiresExpirationDate($documentClass, $document->type);
             @endphp
             <details name="delegated-{{ $kind }}-documents-{{ $record->id }}" class="group/document overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 transition hover:bg-[#f5faf6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] sm:px-6 marker:hidden">
+                <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-6 marker:hidden">
                     <span class="min-w-0 break-words font-semibold text-slate-900">{{ $document->label }}</span>
+                    @if ($kind === 'machinery')
+                        @include('shared.company-machinery.status', ['status' => $document->status])
+                    @else
+                        @include('shared.company-toolings.status', ['status' => $document->status])
+                    @endif
                     <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/document:rotate-180" aria-hidden="true">
                         <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
                 </summary>
-                <div class="space-y-4 border-t border-slate-100 p-5 sm:p-6">
+                <div class="space-y-4 border-t border-slate-100 bg-slate-50/60 p-4 sm:p-5">
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                         @if ($document->file_path)
@@ -420,11 +472,6 @@
                             <p class="mt-1 text-sm text-slate-500">Aucun fichier enregistré.</p>
                         @endif
                     </div>
-                    @if ($kind === 'machinery')
-                        @include('shared.company-machinery.status', ['status' => $document->status])
-                    @else
-                        @include('shared.company-toolings.status', ['status' => $document->status])
-                    @endif
                 </div>
                 @if ($document->issued_at || ($requiresExpirationDate && $document->expires_at))
                     <p class="mt-3 text-sm text-slate-600">
@@ -434,7 +481,7 @@
                     </p>
                 @endif
                 @include('shared.document-rejection-reason', ['document' => $document])
-                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                     @csrf
                     <div class="grid gap-4 {{ $requiresExpirationDate ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }}">
                         <div>

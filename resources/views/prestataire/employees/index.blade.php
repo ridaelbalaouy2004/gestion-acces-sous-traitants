@@ -16,7 +16,9 @@
                 <p class="mt-2 text-sm text-slate-600">Chaque employé reste rattaché à une seule entreprise.</p>
             </div>
             @if ($companies->isNotEmpty())
-                <a href="{{ route('prestataire.employees.create') }}" class="inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800">Ajouter un employé</a>
+                <div class="flex flex-wrap gap-2">
+                    <a href="{{ route('prestataire.employees.create') }}" class="inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800">Ajouter un employé</a>
+                </div>
             @endif
         </div>
 

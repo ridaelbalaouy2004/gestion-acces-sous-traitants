@@ -7,6 +7,7 @@ use App\DocumentWorkflowStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
 use App\Models\Company;
+use App\Models\CompanyBulkEntryBatch;
 use App\Models\CompanyDocument;
 use App\Models\CompanyEmployee;
 use App\Models\CompanyEmployeeDocument;
@@ -18,9 +19,11 @@ use App\Models\User;
 use App\Notifications\CompanyEmployeeWorkflowNotification;
 use App\Notifications\CompanyMachineryWorkflowNotification;
 use App\Notifications\CompanyToolingWorkflowNotification;
+use App\Services\CompanyBulkEntryEmployeeDocumentPreviewService;
 use App\Services\CompanyListImportService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -151,6 +154,7 @@ class DelegatedDossierController extends Controller
         User $prestataire,
         Company $company,
         CompanyListImportService $importService,
+        CompanyBulkEntryEmployeeDocumentPreviewService $employeePreviewService,
     ): View {
         $prestataire = $this->accessiblePrestataire($request, $prestataire);
         $company = $this->ownedCompany($prestataire, $company);
@@ -161,10 +165,37 @@ class DelegatedDossierController extends Controller
             'machinery.driver:id,first_name,last_name',
             'machinery.documents.versions.uploadedBy:id,name',
             'toolings.documents.versions.uploadedBy:id,name',
+            'bulkEntryBatches' => fn (HasMany $query) => $query
+                ->where('module', CompanyBulkEntryBatch::MODULE_EMPLOYEES)
+                ->where('status', '!=', CompanyBulkEntryBatch::STATUS_DRAFT)
+                ->where(function (Builder $query): void {
+                    $query
+                        ->whereHas('sourceDocument', fn (Builder $documentQuery) => $documentQuery
+                            ->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL))
+                        ->orWhereNull('source_document_id');
+                })
+                ->withCount([
+                    'rows' => fn (Builder $rowsQuery) => $rowsQuery->where('status', '!=', 'removed'),
+                    'rows as approved_rows_count' => fn (Builder $rowsQuery) => $rowsQuery
+                        ->where('status', 'approved'),
+                ])
+                ->orderByDesc('updated_at'),
         ]);
         $excelDataDocumentIds = $company->documents
             ->filter(fn (CompanyDocument $document): bool => $importService->hasImportedData($company, $document))
             ->modelKeys();
+        $excelPreviewDocumentIds = $company->documents
+            ->filter(fn (CompanyDocument $document): bool => $importService->isSpreadsheetDocument($document)
+                && ! $importService->isBulkEntryEmployeeDocument($document))
+            ->modelKeys();
+        $manager = $request->user();
+        $personnelDocument = $company->documents
+            ->firstWhere('type', CompanyDocument::TYPE_LISTE_PERSONNEL);
+        $employeeBulkEntryPreviewRows = $manager instanceof User
+            && $manager->hasPermission('employees.view')
+            && $personnelDocument instanceof CompanyDocument
+            ? $employeePreviewService->rowsForDocument($personnelDocument)
+            : null;
         $companyDocumentsByType = $company->documents->keyBy('type');
         $company->setRelation('documentsForDisplay', collect(CompanyDocument::allTypes())
             ->map(fn (string $type): CompanyDocument => $companyDocumentsByType->get($type)
@@ -194,7 +225,10 @@ class DelegatedDossierController extends Controller
             'prestataire' => $prestataire,
             'company' => $company,
             'companies' => collect([$company]),
+            'employeeBulkEntryPreviewRows' => $employeeBulkEntryPreviewRows,
+            'employeeBulkEntryPreviewColumns' => $employeePreviewService->columns(),
             'excelDataDocumentIds' => $excelDataDocumentIds,
+            'excelPreviewDocumentIds' => $excelPreviewDocumentIds,
             'approvalBlockers' => $company->approvalBlockers(),
         ]));
     }
@@ -356,7 +390,7 @@ class DelegatedDossierController extends Controller
                 'integer',
                 Rule::exists('companies', 'id')->where('prestataire_id', $prestataire->getKey()),
             ],
-            ...$this->employeeInputRules($request->integer('company_id')),
+            ...$this->employeeInputRules($request->integer('company_id'), requireCin: true),
         ], $this->employeeInputMessages());
         $photo = $validated['profile_photo'] ?? null;
         unset($validated['profile_photo']);
@@ -513,13 +547,14 @@ class DelegatedDossierController extends Controller
     public function storeMachinery(Request $request, User $prestataire): RedirectResponse
     {
         $prestataire = $this->accessiblePrestataire($request, $prestataire);
+        $this->normalizeSerialNumber($request);
         $validated = $request->validate([
             'company_id' => [
                 'required',
                 'integer',
                 Rule::exists('companies', 'id')->where('prestataire_id', $prestataire->getKey()),
             ],
-            ...$this->machineryInputRules((int) $request->input('company_id')),
+            ...$this->machineryInputRules((int) $request->input('company_id'), true),
         ], $this->machineryInputMessages());
         $photo = $validated['photo'] ?? null;
         unset($validated['photo']);
@@ -568,8 +603,13 @@ class DelegatedDossierController extends Controller
         $prestataire = $this->accessiblePrestataire($request, $prestataire);
         $machinery = $this->ownedMachinery($prestataire, $machinery);
         $this->ensureEditable($machinery);
+        $this->normalizeSerialNumber($request);
         $validated = $request->validate(
-            $this->machineryInputRules((int) $machinery->company_id),
+            $this->machineryInputRules(
+                (int) $machinery->company_id,
+                filled($machinery->serial_number),
+                $machinery->getKey(),
+            ),
             $this->machineryInputMessages(),
         );
         $photo = $validated['photo'] ?? null;
@@ -662,13 +702,14 @@ class DelegatedDossierController extends Controller
     public function storeTooling(Request $request, User $prestataire): RedirectResponse
     {
         $prestataire = $this->accessiblePrestataire($request, $prestataire);
+        $this->normalizeSerialNumber($request);
         $validated = $request->validate([
             'company_id' => [
                 'required',
                 'integer',
                 Rule::exists('companies', 'id')->where('prestataire_id', $prestataire->getKey()),
             ],
-            ...$this->toolingInputRules(),
+            ...$this->toolingInputRules((int) $request->input('company_id'), true),
         ], $this->toolingInputMessages());
         $photo = $validated['photo'] ?? null;
         unset($validated['photo']);
@@ -717,7 +758,15 @@ class DelegatedDossierController extends Controller
         $prestataire = $this->accessiblePrestataire($request, $prestataire);
         $tooling = $this->ownedTooling($prestataire, $tooling);
         $this->ensureEditable($tooling);
-        $validated = $request->validate($this->toolingInputRules(), $this->toolingInputMessages());
+        $this->normalizeSerialNumber($request);
+        $validated = $request->validate(
+            $this->toolingInputRules(
+                (int) $tooling->company_id,
+                filled($tooling->serial_number),
+                $tooling->getKey(),
+            ),
+            $this->toolingInputMessages(),
+        );
         $photo = $validated['photo'] ?? null;
         unset($validated['photo']);
         $oldPhotoPath = $tooling->photo_path;
@@ -1371,13 +1420,13 @@ class DelegatedDossierController extends Controller
     /**
      * @return array<string, array<int, mixed>>
      */
-    private function employeeInputRules(int $companyId, ?int $ignoreId = null): array
+    private function employeeInputRules(int $companyId, ?int $ignoreId = null, bool $requireCin = false): array
     {
         return [
             'first_name' => ['nullable', 'string', 'max:100'],
             'last_name' => ['nullable', 'string', 'max:100'],
             'cin' => [
-                'nullable',
+                $requireCin ? 'required' : 'nullable',
                 'string',
                 'max:50',
                 Rule::unique('company_employees', 'cin')->where('company_id', $companyId)->ignore($ignoreId),
@@ -1414,7 +1463,7 @@ class DelegatedDossierController extends Controller
     /**
      * @return array<string, array<int, mixed>>
      */
-    private function machineryInputRules(int $companyId): array
+    private function machineryInputRules(int $companyId, bool $requireSerialNumber = false, ?int $ignoreId = null): array
     {
         return [
             'driver_id' => [
@@ -1427,7 +1476,12 @@ class DelegatedDossierController extends Controller
             'assignment' => ['nullable', 'string', 'max:255'],
             'brand' => ['nullable', 'string', 'max:100'],
             'model' => ['nullable', 'string', 'max:100'],
-            'serial_number' => ['nullable', 'string', 'max:100'],
+            'serial_number' => [
+                $requireSerialNumber ? 'required' : 'nullable',
+                'string',
+                'max:100',
+                Rule::unique('company_machinery', 'serial_number')->where('company_id', $companyId)->ignore($ignoreId),
+            ],
             'registration_number' => ['nullable', 'string', 'max:100'],
             'commissioned_at' => ['nullable', 'date'],
             'description' => ['nullable', 'string', 'max:5000'],
@@ -1448,6 +1502,7 @@ class DelegatedDossierController extends Controller
     {
         return [
             'driver_id.exists' => 'Le chauffeur sélectionné doit appartenir à la même entreprise que l’engin.',
+            'serial_number.unique' => 'Ce numéro de série est déjà utilisé dans cette entreprise.',
             'photo.image' => 'La photo doit être une image valide.',
             'photo.mimes' => 'La photo doit être au format JPG, JPEG, PNG ou WEBP.',
             'photo.mimetypes' => 'Le type de fichier de la photo n’est pas autorisé.',
@@ -1458,7 +1513,7 @@ class DelegatedDossierController extends Controller
     /**
      * @return array<string, array<int, mixed>>
      */
-    private function toolingInputRules(): array
+    private function toolingInputRules(int $companyId, bool $requireSerialNumber = false, ?int $ignoreId = null): array
     {
         return [
             'designation' => ['required', 'string', 'max:150'],
@@ -1466,7 +1521,12 @@ class DelegatedDossierController extends Controller
             'internal_reference' => ['nullable', 'string', 'max:100'],
             'brand' => ['nullable', 'string', 'max:100'],
             'model' => ['nullable', 'string', 'max:100'],
-            'serial_number' => ['nullable', 'string', 'max:100'],
+            'serial_number' => [
+                $requireSerialNumber ? 'required' : 'nullable',
+                'string',
+                'max:100',
+                Rule::unique('company_toolings', 'serial_number')->where('company_id', $companyId)->ignore($ignoreId),
+            ],
             'quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
             'physical_condition' => ['nullable', 'string', Rule::in(['new', 'good', 'average', 'damaged'])],
             'acquired_at' => ['nullable', 'date'],
@@ -1489,6 +1549,7 @@ class DelegatedDossierController extends Controller
     private function toolingInputMessages(): array
     {
         return [
+            'serial_number.unique' => 'Ce numéro de série est déjà utilisé dans cette entreprise.',
             'photo.image' => 'La photo doit être une image valide.',
             'photo.mimes' => 'La photo doit être au format JPG, JPEG, PNG ou WEBP.',
             'photo.mimetypes' => 'Le type de fichier de la photo n’est pas autorisé.',
@@ -1631,8 +1692,17 @@ class DelegatedDossierController extends Controller
 
     private function normalizeCin(Request $request): void
     {
-        if ($request->filled('cin')) {
-            $request->merge(['cin' => Str::upper(trim((string) $request->input('cin')))]);
+        if ($request->has('cin')) {
+            $cin = Str::upper(trim((string) $request->input('cin')));
+            $request->merge(['cin' => $cin === '' ? null : $cin]);
+        }
+    }
+
+    private function normalizeSerialNumber(Request $request): void
+    {
+        if ($request->has('serial_number')) {
+            $serialNumber = Str::upper(trim((string) $request->input('serial_number')));
+            $request->merge(['serial_number' => $serialNumber === '' ? null : $serialNumber]);
         }
     }
 

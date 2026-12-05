@@ -197,10 +197,10 @@
                     </article>
                 </section>
 
-                <details name="delegated-company-sections-{{ $company->id }}" class="group/section overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                    <summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 text-base font-semibold text-slate-900 transition hover:bg-[#f5faf6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] sm:px-6 marker:hidden">
+                <details name="delegated-company-sections-{{ $company->id }}" class="group/section overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-5 py-5 text-base font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-6 marker:hidden">
                         <span class="flex min-w-0 flex-wrap items-center gap-2">
-                            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#d9eee2] text-[#164f43]" aria-hidden="true">
+                            <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600" aria-hidden="true">
                                 <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5">
                                     <path d="M7 3.75h7l4 4V20a.75.75 0 0 1-.75.75h-10.5A.75.75 0 0 1 6 20V4.5a.75.75 0 0 1 .75-.75ZM14 4v4h4M9 13h6m-6 3h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
                                 </svg>
@@ -223,10 +223,10 @@
                     </div>
                 </details>
 
-                <details name="delegated-company-sections-{{ $company->id }}" class="group/section overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                    <summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 text-base font-semibold text-slate-900 transition hover:bg-[#f5faf6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] sm:px-6 marker:hidden">
+                <details name="delegated-company-sections-{{ $company->id }}" class="group/section overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-5 py-5 text-base font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-6 marker:hidden">
                         <span class="flex min-w-0 flex-wrap items-center gap-2">
-                            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef4f0] text-[#164f43]" aria-hidden="true">
+                            <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600" aria-hidden="true">
                                 <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5">
                                     <circle cx="9" cy="8" r="3" stroke="currentColor" stroke-width="1.7"/>
                                     <path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.8m1 2.2a5 5 0 0 1 3.5 4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
@@ -239,20 +239,21 @@
                             <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                         </svg>
                     </summary>
-                    <div class="border-t border-slate-100 px-4 py-4 sm:px-6 sm:py-5">
+                    <div class="space-y-4 border-t border-slate-100 bg-slate-50/60 px-4 py-4 sm:px-6 sm:py-5">
                         <div class="flex justify-end">
-                            <a href="{{ route('gestionnaire.delegated.employees.create', ['prestataire' => $prestataire, 'company_id' => $company->id]) }}" class="inline-flex min-h-9 items-center justify-center rounded-lg border border-[#c7e4d3] bg-white px-3 text-sm font-semibold text-[#164f43] transition hover:bg-[#d9eee2]">Ajouter un employé</a>
+                            <a href="{{ route('gestionnaire.delegated.employees.create', ['prestataire' => $prestataire, 'company_id' => $company->id]) }}" class="inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">Ajouter un employé</a>
                         </div>
-                        <div class="mt-3 space-y-4">
+                        <div class="space-y-4">
                         @forelse ($company->employees as $employee)
                             <details name="delegated-employees-{{ $company->id }}" class="group/employee overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] marker:hidden">
+                                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 marker:hidden">
                                     <span class="min-w-0 break-words">{{ trim(($employee->first_name ?? '').' '.($employee->last_name ?? '')) ?: 'Employé sans nom' }}</span>
+                                    @include('shared.company-employees.status', ['status' => $employee->status])
                                     <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/employee:rotate-180" aria-hidden="true">
                                         <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                                     </svg>
                                 </summary>
-                                <div class="space-y-4 border-t border-slate-100 bg-slate-50 p-4">
+                                <div class="space-y-4 border-t border-slate-100 bg-slate-50/60 p-4 sm:p-5">
                                     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                                         <div class="min-w-0">
                                             <p class="mt-1 text-sm text-slate-500">{{ $employee->position ?: 'Fonction non renseignée' }}{{ $employee->cin ? ' · CIN '.$employee->cin : '' }}</p>
@@ -263,7 +264,6 @@
                                             @if (filled($employee->locker_number))
                                                 <p class="mt-1 text-xs text-slate-500">Numéro de cadenas : {{ $employee->locker_number }}</p>
                                             @endif
-                                            <div class="mt-2">@include('shared.company-employees.status', ['status' => $employee->status])</div>
                                             @if ($employee->status === 'rejected' && filled($employee->rejection_reason))
                                                 <p class="mt-2 whitespace-pre-wrap break-words rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-800"><span class="font-semibold">Motif de rejet :</span> {{ $employee->rejection_reason }}</p>
                                             @endif
@@ -289,16 +289,16 @@
                                 </div>
                             </details>
                         @empty
-                            <p class="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-sm text-slate-500">Aucun employé n’est associé à cette entreprise.</p>
+                            <p class="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">Aucun employé n’est associé à cette entreprise.</p>
                         @endforelse
                         </div>
                     </div>
                 </details>
 
-                <details name="delegated-company-sections-{{ $company->id }}" class="group/section overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                    <summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 text-base font-semibold text-slate-900 transition hover:bg-[#f5faf6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] sm:px-6 marker:hidden">
+                <details name="delegated-company-sections-{{ $company->id }}" class="group/section overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-5 py-5 text-base font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-6 marker:hidden">
                         <span class="flex min-w-0 flex-wrap items-center gap-2">
-                            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef4f0] text-[#164f43]" aria-hidden="true">
+                            <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600" aria-hidden="true">
                                 <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5">
                                     <path d="M4 15h13l2 2v2H4v-4Zm3 0V9h6l3 6M8 19a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm9 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z" transform="translate(0 -2)" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
                                 </svg>
@@ -310,20 +310,21 @@
                             <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                         </svg>
                     </summary>
-                    <div class="border-t border-slate-100 px-4 py-4 sm:px-6 sm:py-5">
+                    <div class="space-y-4 border-t border-slate-100 bg-slate-50/60 px-4 py-4 sm:px-6 sm:py-5">
                         <div class="flex justify-end">
-                            <a href="{{ route('gestionnaire.delegated.machinery.create', ['prestataire' => $prestataire, 'company_id' => $company->id]) }}" class="inline-flex min-h-9 items-center justify-center rounded-lg border border-[#c7e4d3] bg-white px-3 text-sm font-semibold text-[#164f43] transition hover:bg-[#d9eee2]">Ajouter un engin</a>
+                            <a href="{{ route('gestionnaire.delegated.machinery.create', ['prestataire' => $prestataire, 'company_id' => $company->id]) }}" class="inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">Ajouter un engin</a>
                         </div>
-                        <div class="mt-3 space-y-4">
+                        <div class="space-y-4">
                         @forelse ($company->machinery as $machinery)
                             <details name="delegated-machinery-{{ $company->id }}" class="group/machinery overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] marker:hidden">
+                                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 marker:hidden">
                                     <span class="min-w-0 break-words">{{ $machinery->designation }}</span>
+                                    @include('shared.company-machinery.status', ['status' => $machinery->status])
                                     <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/machinery:rotate-180" aria-hidden="true">
                                         <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                                     </svg>
                                 </summary>
-                                <div class="space-y-4 border-t border-slate-100 bg-slate-50 p-4">
+                                <div class="space-y-4 border-t border-slate-100 bg-slate-50/60 p-4 sm:p-5">
                                     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                                         <div class="min-w-0">
                                             <p class="text-sm text-slate-500">
@@ -347,7 +348,6 @@
                                             @if (filled($machinery->description))
                                                 <p class="mt-2 whitespace-pre-wrap break-words text-sm text-slate-600">{{ $machinery->description }}</p>
                                             @endif
-                                            <div class="mt-2">@include('shared.company-machinery.status', ['status' => $machinery->status])</div>
                                             @if ($machinery->status === 'rejected' && filled($machinery->rejection_reason))
                                                 <p class="mt-2 whitespace-pre-wrap break-words rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-800"><span class="font-semibold">Motif de rejet :</span> {{ $machinery->rejection_reason }}</p>
                                             @endif
@@ -373,16 +373,16 @@
                                 </div>
                             </details>
                         @empty
-                            <p class="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-sm text-slate-500">Aucun engin n’est associé à cette entreprise.</p>
+                            <p class="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">Aucun engin n’est associé à cette entreprise.</p>
                         @endforelse
                         </div>
                     </div>
                 </details>
 
-                <details name="delegated-company-sections-{{ $company->id }}" class="group/section overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                    <summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 text-base font-semibold text-slate-900 transition hover:bg-[#f5faf6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] sm:px-6 marker:hidden">
+                <details name="delegated-company-sections-{{ $company->id }}" class="group/section overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 px-5 py-5 text-base font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-6 marker:hidden">
                         <span class="flex min-w-0 flex-wrap items-center gap-2">
-                            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef4f0] text-[#164f43]" aria-hidden="true">
+                            <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600" aria-hidden="true">
                                 <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5">
                                     <path d="m14.5 6.5 3 3M5 19l9.5-9.5m-2-2a5 5 0 0 0 6 6l-3.5 3.5-6-6L12.5 7A5 5 0 0 0 12 3.5l-2 2L8 5l-2 2 .5 2-2 2A5 5 0 0 0 12 13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
                                 </svg>
@@ -394,20 +394,21 @@
                             <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                         </svg>
                     </summary>
-                    <div class="border-t border-slate-100 px-4 py-4 sm:px-6 sm:py-5">
+                    <div class="space-y-4 border-t border-slate-100 bg-slate-50/60 px-4 py-4 sm:px-6 sm:py-5">
                         <div class="flex justify-end">
-                            <a href="{{ route('gestionnaire.delegated.toolings.create', ['prestataire' => $prestataire, 'company_id' => $company->id]) }}" class="inline-flex min-h-9 items-center justify-center rounded-lg border border-[#c7e4d3] bg-white px-3 text-sm font-semibold text-[#164f43] transition hover:bg-[#d9eee2]">Ajouter un outillage</a>
+                            <a href="{{ route('gestionnaire.delegated.toolings.create', ['prestataire' => $prestataire, 'company_id' => $company->id]) }}" class="inline-flex min-h-10 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">Ajouter un outillage</a>
                         </div>
-                        <div class="mt-3 space-y-4">
+                        <div class="space-y-4">
                         @forelse ($company->toolings as $tooling)
                             <details name="delegated-toolings-{{ $company->id }}" class="group/tooling overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#164f43] marker:hidden">
+                                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 font-semibold text-slate-900 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 marker:hidden">
                                     <span class="min-w-0 break-words">{{ $tooling->designation }}</span>
+                                    @include('shared.company-toolings.status', ['status' => $tooling->status])
                                     <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/tooling:rotate-180" aria-hidden="true">
                                         <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                                     </svg>
                                 </summary>
-                                <div class="space-y-4 border-t border-slate-100 bg-slate-50 p-4">
+                                <div class="space-y-4 border-t border-slate-100 bg-slate-50/60 p-4 sm:p-5">
                                     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                                         <div class="min-w-0">
                                             <p class="text-sm text-slate-500">{{ $tooling->category }} · Quantité : {{ $tooling->quantity }}</p>
@@ -430,7 +431,6 @@
                                             @if (filled($tooling->observations))
                                                 <p class="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">{{ $tooling->observations }}</p>
                                             @endif
-                                            <div class="mt-2">@include('shared.company-toolings.status', ['status' => $tooling->status])</div>
                                             @if ($tooling->status === 'rejected' && filled($tooling->rejection_reason))
                                                 <p class="mt-2 whitespace-pre-wrap break-words rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-800"><span class="font-semibold">Motif de rejet :</span> {{ $tooling->rejection_reason }}</p>
                                             @endif
@@ -456,7 +456,7 @@
                                 </div>
                             </details>
                         @empty
-                            <p class="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-sm text-slate-500">Aucun outillage n’est associé à cette entreprise.</p>
+                            <p class="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">Aucun outillage n’est associé à cette entreprise.</p>
                         @endforelse
                         </div>
                     </div>

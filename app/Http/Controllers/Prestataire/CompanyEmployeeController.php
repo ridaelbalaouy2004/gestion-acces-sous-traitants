@@ -104,7 +104,7 @@ class CompanyEmployeeController extends Controller
                 'integer',
                 Rule::exists('companies', 'id')->where('prestataire_id', $prestataire->getKey()),
             ],
-            ...$this->employeeInputRules($request->integer('company_id')),
+            ...$this->employeeInputRules($request->integer('company_id'), requireCin: true),
         ], $this->employeeInputMessages());
         $profilePhoto = $validated['profile_photo'] ?? null;
         unset($validated['profile_photo']);
@@ -610,13 +610,13 @@ class CompanyEmployeeController extends Controller
             ->firstOrFail();
     }
 
-    private function employeeInputRules(int $companyId, ?int $ignoreId = null): array
+    private function employeeInputRules(int $companyId, ?int $ignoreId = null, bool $requireCin = false): array
     {
         return [
             'first_name' => ['nullable', 'string', 'max:100'],
             'last_name' => ['nullable', 'string', 'max:100'],
             'cin' => [
-                'nullable',
+                $requireCin ? 'required' : 'nullable',
                 'string',
                 'max:50',
                 Rule::unique('company_employees', 'cin')->where('company_id', $companyId)->ignore($ignoreId),
@@ -716,7 +716,8 @@ class CompanyEmployeeController extends Controller
         $cin = $request->input('cin');
 
         if (is_string($cin)) {
-            $request->merge(['cin' => Str::upper(trim($cin))]);
+            $normalizedCin = Str::upper(trim($cin));
+            $request->merge(['cin' => $normalizedCin === '' ? null : $normalizedCin]);
         }
     }
 

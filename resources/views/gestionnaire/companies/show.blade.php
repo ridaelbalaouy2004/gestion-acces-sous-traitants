@@ -253,11 +253,28 @@
                                 'downloadUrl' => route('gestionnaire.companies.documents.download', [$company, $document]),
                                 'downloadLabel' => 'Télécharger le fichier',
                                 'fileName' => $document->file_name,
-                                'excelDataUrl' => in_array($document->getKey(), $excelDataDocumentIds, true)
-                                    ? route('gestionnaire.companies.documents.imported-data', [$company, $document])
-                                    : null,
-                                'excelDataTitle' => $document->displayLabel(),
                             ])
+                        </div>
+                    @endif
+
+                    @php
+                        $excelListPermission = match ($document->type) {
+                            \App\Models\CompanyDocument::TYPE_LISTE_PERSONNEL => 'employees.view',
+                            \App\Models\CompanyDocument::TYPE_LISTE_MATERIEL => 'machinery.view',
+                            \App\Models\CompanyDocument::TYPE_LISTE_OUTILLAGE => 'toolings.view',
+                            default => null,
+                        };
+                    @endphp
+                    @if (
+                        $document->file_path
+                        && in_array(mb_strtolower(pathinfo($document->file_path, PATHINFO_EXTENSION)), ['xls', 'xlsx'], true)
+                        && $excelListPermission
+                        && auth()->user()->hasPermission($excelListPermission)
+                    )
+                        <div class="mt-4 border-t border-slate-200 pt-4">
+                            <a href="{{ route('gestionnaire.companies.documents.excel.show', [$company, $document]) }}" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800">
+                                Consulter et gérer la liste Excel
+                            </a>
                         </div>
                     @endif
 
@@ -327,6 +344,8 @@
                             @case('document_rejected') Document rejeté @break
                             @case('document_updated') Document téléversé ou remplacé @break
                             @case('document_removed') Fichier courant retiré @break
+                            @case('excel_import_prepared') Sélection Excel soumise à validation @break
+                            @case('excel_import_completed') Données Excel importées @break
                             @default {{ $entry->action }} @break
                         @endswitch
                         @if ($entry->document)
