@@ -292,6 +292,99 @@ class CompanyDocumentExcelManagementTest extends TestCase
         $this->assertSame(CompanyMachinery::STATUS_DRAFT, $company->machinery()->sole()->status);
     }
 
+    public function test_machinery_excel_page_shows_its_columns_and_supports_correction_and_return(): void
+    {
+        Storage::fake('documents_private');
+        [$provider, $manager, $company] = $this->companyContext([
+            'entreprises.view',
+            'machinery.view',
+            'machinery.update',
+            'machinery.reject',
+        ]);
+        $document = $this->document($company, CompanyDocument::TYPE_LISTE_MATERIEL);
+        $rowWorkflow = app(CompanyBulkEntryRowWorkflowService::class);
+        $batch = $rowWorkflow->createBatch(
+            $company,
+            $provider,
+            CompanyBulkEntryBatch::MODULE_MACHINERY,
+            CompanyBulkEntryBatch::SOURCE_EXCEL,
+            sourceFileName: 'liste-materiel.xlsx',
+            sourceDocument: $document,
+        );
+        $row = $rowWorkflow->saveDraftRow($batch, $provider, [
+            'designation' => 'Compresseur',
+            'category' => 'Air',
+            'assignment' => 'Atelier',
+            'brand' => 'Marque A',
+            'model' => 'Modèle 1',
+            'serial_number' => 'MAT-100',
+            'registration_number' => 'IMM-100',
+            'commissioned_at' => '2025-02-14',
+            'description' => 'Compresseur principal',
+        ]);
+        $rowWorkflow->submitRow($row, $provider);
+
+        $this->actingAs($manager)
+            ->get(route('gestionnaire.companies.documents.excel.show', [$company, $document]))
+            ->assertOk()
+            ->assertSee('Désignation')
+            ->assertSee('Catégorie')
+            ->assertSee('Affectation')
+            ->assertSee('Marque')
+            ->assertSee('Modèle')
+            ->assertSee('Numéro de série')
+            ->assertSee('Numéro d’immatriculation')
+            ->assertSee('Date de mise en service')
+            ->assertSee('Description')
+            ->assertSee('Compresseur')
+            ->assertSee('IMM-100')
+            ->assertSee('Modifier')
+            ->assertSee('Retourner la ligne');
+
+        $this->put(route('gestionnaire.companies.documents.excel.rows.update', [
+            $company,
+            $document,
+            $batch,
+            $row,
+        ]), [
+            'data' => [
+                'designation' => 'Compresseur révisé',
+                'category' => 'Air',
+                'assignment' => 'Atelier',
+                'brand' => 'Marque A',
+                'model' => 'Modèle 1',
+                'serial_number' => 'MAT-100',
+                'registration_number' => 'IMM-100',
+                'commissioned_at' => '2025-02-14',
+                'description' => 'Compresseur principal',
+            ],
+        ])->assertRedirect(route('gestionnaire.companies.documents.excel.show', [$company, $document]));
+
+        $this->assertSame(CompanyBulkEntryRow::STATUS_PENDING, $row->fresh()->status);
+        $this->assertSame('Compresseur révisé', $row->fresh()->data['designation']);
+        $this->assertDatabaseHas('company_bulk_entry_row_histories', [
+            'row_id' => $row->getKey(),
+            'action' => 'manager_corrected',
+        ]);
+
+        $this->post(route('gestionnaire.companies.documents.excel.rows.return', [
+            $company,
+            $document,
+            $batch,
+            $row,
+        ]), ['reason' => 'Vérifier le numéro d’immatriculation.'])
+            ->assertRedirect(route('gestionnaire.companies.documents.excel.show', [$company, $document]));
+
+        $this->assertSame(CompanyBulkEntryRow::STATUS_RETURNED, $row->fresh()->status);
+        $this->assertSame('Vérifier le numéro d’immatriculation.', $row->fresh()->return_reason);
+        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+        $this->assertSame(0, $company->machinery()->count());
+        $this->assertDatabaseHas('company_bulk_entry_row_histories', [
+            'row_id' => $row->getKey(),
+            'reason' => 'Vérifier le numéro d’immatriculation.',
+        ]);
+    }
+
     public function test_bulk_entry_material_version_is_not_imported_again_when_the_document_is_approved(): void
     {
         Storage::fake('documents_private');
