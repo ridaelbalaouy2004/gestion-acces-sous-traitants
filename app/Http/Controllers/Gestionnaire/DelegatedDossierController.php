@@ -1222,6 +1222,8 @@ class DelegatedDossierController extends Controller
                     'file_name' => $fileName,
                     'file_path' => $path,
                     'mime_type' => $file->getMimeType(),
+                    'issued_at' => $validated['issued_at'] ?? null,
+                    'expires_at' => $validated['expires_at'] ?? null,
                     'uploaded_by' => $request->user()->getKey(),
                     'uploaded_at' => now(),
                     'notes' => $currentVersion === null
@@ -1315,7 +1317,10 @@ class DelegatedDossierController extends Controller
 
             $documentRules[] = 'mimetypes:'.implode(',', $allowedMimeTypes);
             $documentRules[] = 'max:10240';
-            $rules = ['document' => $documentRules];
+            $rules = [
+                'document' => $documentRules,
+                'issued_at' => ['nullable', 'date'],
+            ];
 
             if ($type !== null && DocumentExpirationPolicy::requiresExpirationDate(CompanyDocument::class, $type)) {
                 $rules['expires_at'] = ['nullable', 'date'];
@@ -1331,7 +1336,7 @@ class DelegatedDossierController extends Controller
         };
         $rules = [
             'document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'mimetypes:application/pdf,image/jpeg,image/png', 'max:10240'],
-            ...($kind === 'employee' ? [] : ['issued_at' => ['nullable', 'date']]),
+            'issued_at' => ['nullable', 'date'],
         ];
 
         if ($type === null || DocumentExpirationPolicy::requiresExpirationDate($documentClass, $type)) {

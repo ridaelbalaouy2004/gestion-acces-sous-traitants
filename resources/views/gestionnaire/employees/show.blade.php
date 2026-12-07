@@ -207,7 +207,7 @@
                             @else
                                 <span class="truncate max-w-[200px] sm:max-w-xs block font-medium text-slate-700" title="{{ $document->file_name ?: 'Document enregistré' }}">{{ $document->file_name ?: 'Document enregistré' }}</span>
                             @endif
-                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) && $document->expires_at)<span class="text-slate-600">Expire le {{ $document->expires_at->format('d/m/Y') }}</span>@endif
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) && $document->effectiveExpiresAt())<span class="text-slate-600">Expire le {{ $document->effectiveExpiresAt()->format('d/m/Y') }}</span>@endif
                         </div>
                     @endif
                     @if ($document->rejection_reason)
@@ -270,6 +270,8 @@
             'resource' => $employee,
             'previewRoute' => 'gestionnaire.employees.documents.versions.preview',
             'downloadRoute' => 'gestionnaire.employees.documents.versions.download',
+            'dateUpdateRoute' => 'gestionnaire.employees.documents.versions.dates.update',
+            'canEditDates' => auth()->user()->hasPermission('employees.edit'),
             'canDownload' => auth()->user()->hasPermission('employees.download'),
         ])
 

@@ -13,6 +13,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'file_name',
     'file_path',
     'mime_type',
+    'issued_at',
+    'expires_at',
     'uploaded_by',
     'uploaded_at',
     'notes',
@@ -23,6 +25,8 @@ class CompanyDocumentVersion extends Model
     protected function casts(): array
     {
         return [
+            'issued_at' => 'date',
+            'expires_at' => 'date',
             'uploaded_at' => 'datetime',
             'is_current' => 'boolean',
         ];

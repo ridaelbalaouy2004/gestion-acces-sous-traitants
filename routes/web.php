@@ -3,8 +3,10 @@
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
+use App\Http\Controllers\CompanyDocumentsZipController;
 use App\Http\Controllers\CompanyListImportController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DocumentVersionDatesController;
 use App\Http\Controllers\Gestionnaire\CompanyBulkEntryEmployeeController as GestionnaireCompanyBulkEntryEmployeeController;
 use App\Http\Controllers\Gestionnaire\CompanyController as GestionnaireCompanyController;
 use App\Http\Controllers\Gestionnaire\CompanyDocumentExcelController as GestionnaireCompanyDocumentExcelController;
@@ -19,6 +21,7 @@ use App\Http\Controllers\Gestionnaire\RequiredDocumentsGuideController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\Prestataire\CompanyBulkEntryEmployeeController as PrestataireCompanyBulkEntryEmployeeController;
 use App\Http\Controllers\Prestataire\CompanyController as PrestataireCompanyController;
+use App\Http\Controllers\Prestataire\CompanyDocumentExcelController as PrestataireCompanyDocumentExcelController;
 use App\Http\Controllers\Prestataire\CompanyEmployeeController as PrestataireCompanyEmployeeController;
 use App\Http\Controllers\Prestataire\CompanyEmployeeTrainingController as PrestataireCompanyEmployeeTrainingController;
 use App\Http\Controllers\Prestataire\CompanyMachineryController as PrestataireCompanyMachineryController;
@@ -81,6 +84,9 @@ Route::middleware([
         Route::get('/entreprises/create', [PrestataireCompanyController::class, 'create'])->name('companies.create');
         Route::post('/entreprises', [PrestataireCompanyController::class, 'store'])->name('companies.store');
         Route::get('/entreprises/{company}', [PrestataireCompanyController::class, 'show'])->whereNumber('company')->name('companies.show');
+        Route::get('/entreprises/{company}/documents/dossier-complet.zip', [CompanyDocumentsZipController::class, 'downloadForPrestataire'])
+            ->whereNumber('company')
+            ->name('companies.documents.complete-zip');
         Route::get('/entreprises/{company}/edit', [PrestataireCompanyController::class, 'edit'])->whereNumber('company')->name('companies.edit');
         Route::put('/entreprises/{company}', [PrestataireCompanyController::class, 'update'])->whereNumber('company')->name('companies.update');
         Route::post('/entreprises/{company}/submit', [PrestataireCompanyController::class, 'submit'])->whereNumber('company')->name('companies.submit');
@@ -97,6 +103,10 @@ Route::middleware([
         Route::get('/entreprises/{company}/documents/{document}/versions/{version}/download', [PrestataireCompanyController::class, 'downloadVersion'])
             ->whereNumber(['company', 'document', 'version'])
             ->name('companies.documents.versions.download');
+        Route::patch('/entreprises/{company}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateCompany'])
+            ->whereNumber(['company', 'document', 'version'])
+            ->scopeBindings()
+            ->name('companies.documents.versions.dates.update');
         Route::get('/entreprises/{company}/documents/{document}/preview', [PrestataireCompanyController::class, 'previewDocument'])
             ->whereNumber(['company', 'document'])
             ->name('companies.documents.preview');
@@ -104,6 +114,15 @@ Route::middleware([
         Route::get('/entreprises/{company}/documents/{document}/imported-data', [CompanyListImportController::class, 'providerData'])
             ->whereNumber(['company', 'document'])
             ->name('companies.documents.imported-data');
+        Route::get('/entreprises/{company}/documents/{document}/versions/{version}/liste-excel/{batch}', [PrestataireCompanyDocumentExcelController::class, 'show'])
+            ->whereNumber(['company', 'document', 'version', 'batch'])
+            ->name('companies.documents.excel.show');
+        Route::put('/entreprises/{company}/documents/{document}/versions/{version}/liste-excel/{batch}', [PrestataireCompanyDocumentExcelController::class, 'saveRows'])
+            ->whereNumber(['company', 'document', 'version', 'batch'])
+            ->name('companies.documents.excel.rows.save');
+        Route::get('/entreprises/{company}/documents/{document}/versions/{version}/liste-excel/{batch}/export', [PrestataireCompanyDocumentExcelController::class, 'export'])
+            ->whereNumber(['company', 'document', 'version', 'batch'])
+            ->name('companies.documents.excel.export');
         Route::delete('/entreprises/{company}/documents/{document}', [PrestataireCompanyController::class, 'removeDocument'])
             ->whereNumber(['company', 'document'])
             ->name('companies.documents.remove');
@@ -171,6 +190,10 @@ Route::middleware([
         Route::get('/mon-equipe/{employee}/documents/{document}/versions/{version}/download', [PrestataireCompanyEmployeeController::class, 'downloadVersion'])
             ->whereNumber(['employee', 'document', 'version'])
             ->name('employees.documents.versions.download');
+        Route::patch('/mon-equipe/{employee}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateEmployee'])
+            ->whereNumber(['employee', 'document', 'version'])
+            ->scopeBindings()
+            ->name('employees.documents.versions.dates.update');
         Route::get('/mon-equipe/{employee}/documents/{document}/preview', [PrestataireCompanyEmployeeController::class, 'previewDocument'])
             ->whereNumber(['employee', 'document'])
             ->name('employees.documents.preview');
@@ -208,6 +231,10 @@ Route::middleware([
         Route::get('/mes-engins/{machinery}/documents/{document}/versions/{version}/download', [PrestataireCompanyMachineryController::class, 'downloadVersion'])
             ->whereNumber(['machinery', 'document', 'version'])
             ->name('machinery.documents.versions.download');
+        Route::patch('/mes-engins/{machinery}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateMachinery'])
+            ->whereNumber(['machinery', 'document', 'version'])
+            ->scopeBindings()
+            ->name('machinery.documents.versions.dates.update');
         Route::get('/mes-engins/{machinery}/documents/{document}/preview', [PrestataireCompanyMachineryController::class, 'previewDocument'])
             ->whereNumber(['machinery', 'document'])
             ->name('machinery.documents.preview');
@@ -251,6 +278,10 @@ Route::middleware([
         Route::get('/mes-outillages/{tooling}/documents/{document}/versions/{version}/download', [PrestataireCompanyToolingController::class, 'downloadVersion'])
             ->whereNumber(['tooling', 'document', 'version'])
             ->name('toolings.documents.versions.download');
+        Route::patch('/mes-outillages/{tooling}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateTooling'])
+            ->whereNumber(['tooling', 'document', 'version'])
+            ->scopeBindings()
+            ->name('toolings.documents.versions.dates.update');
         Route::get('/mes-outillages/{tooling}/documents/{document}/preview', [PrestataireCompanyToolingController::class, 'previewDocument'])
             ->whereNumber(['tooling', 'document'])
             ->name('toolings.documents.preview');
@@ -321,10 +352,52 @@ Route::middleware([
             ->whereNumber('company')
             ->middleware('manager.permission:entreprises.view')
             ->name('companies.show');
+        Route::get('/entreprises/{company}/documents/dossier-complet.zip', [CompanyDocumentsZipController::class, 'downloadForManager'])
+            ->whereNumber('company')
+            ->middleware([
+                'manager.permission:entreprises.view',
+                'manager.permission:entreprises.download',
+                'manager.permission:employees.download',
+                'manager.permission:machinery.download',
+                'manager.permission:toolings.download',
+            ])
+            ->name('companies.documents.complete-zip');
         Route::put('/entreprises/{company}', [GestionnaireCompanyController::class, 'update'])
             ->whereNumber('company')
             ->middleware('manager.permission:entreprises.edit')
             ->name('companies.update');
+        Route::get('/entreprises/{company}/documents/{document}/revue-excel', [GestionnaireCompanyDocumentExcelController::class, 'show'])
+            ->whereNumber(['company', 'document'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.show');
+        Route::post('/entreprises/{company}/documents/{document}/revue-excel/lignes', [GestionnaireCompanyDocumentExcelController::class, 'addRow'])
+            ->whereNumber(['company', 'document'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.rows.add');
+        Route::put('/entreprises/{company}/documents/{document}/revue-excel/lignes/{batchId}/{rowId}', [GestionnaireCompanyDocumentExcelController::class, 'updateBulkRow'])
+            ->whereNumber(['company', 'document', 'batchId', 'rowId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.rows.update');
+        Route::delete('/entreprises/{company}/documents/{document}/revue-excel/lignes/{batchId}/{rowId}', [GestionnaireCompanyDocumentExcelController::class, 'removeBulkRow'])
+            ->whereNumber(['company', 'document', 'batchId', 'rowId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.rows.remove');
+        Route::post('/entreprises/{company}/documents/{document}/revue-excel/lignes/{batchId}/{rowId}/approve', [GestionnaireCompanyDocumentExcelController::class, 'approveBulkRow'])
+            ->whereNumber(['company', 'document', 'batchId', 'rowId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.rows.approve');
+        Route::post('/entreprises/{company}/documents/{document}/revue-excel/lignes/{batchId}/{rowId}/return', [GestionnaireCompanyDocumentExcelController::class, 'returnBulkRow'])
+            ->whereNumber(['company', 'document', 'batchId', 'rowId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.rows.return');
+        Route::put('/entreprises/{company}/documents/{document}/revue-excel/importees/{recordId}', [GestionnaireCompanyDocumentExcelController::class, 'updateLegacyRow'])
+            ->whereNumber(['company', 'document', 'recordId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.legacy.update');
+        Route::delete('/entreprises/{company}/documents/{document}/revue-excel/importees/{recordId}', [GestionnaireCompanyDocumentExcelController::class, 'removeLegacyRow'])
+            ->whereNumber(['company', 'document', 'recordId'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.legacy.remove');
         Route::get('/entreprises/{company}/documents/{document}/liste-excel', [GestionnaireCompanyDocumentExcelController::class, 'show'])
             ->whereNumber(['company', 'document'])
             ->middleware('manager.permission:entreprises.view')
@@ -452,6 +525,11 @@ Route::middleware([
             ->whereNumber(['employee', 'document', 'version'])
             ->middleware('manager.permission:employees.download')
             ->name('employees.documents.versions.download');
+        Route::patch('/gestion-equipes/{employee}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateEmployee'])
+            ->whereNumber(['employee', 'document', 'version'])
+            ->scopeBindings()
+            ->middleware('manager.permission:employees.edit')
+            ->name('employees.documents.versions.dates.update');
         Route::get('/gestion-equipes/{employee}/documents/{document}/preview', [GestionnaireCompanyEmployeeController::class, 'previewDocument'])
             ->whereNumber(['employee', 'document'])
             ->middleware('manager.permission:employees.download')
@@ -503,6 +581,11 @@ Route::middleware([
             ->whereNumber(['machinery', 'document', 'version'])
             ->middleware(['manager.permission:machinery.view', 'manager.permission:machinery.download'])
             ->name('machinery.documents.versions.download');
+        Route::patch('/gestion-engins/{machinery}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateMachinery'])
+            ->whereNumber(['machinery', 'document', 'version'])
+            ->scopeBindings()
+            ->middleware(['manager.permission:machinery.view', 'manager.permission:machinery.update'])
+            ->name('machinery.documents.versions.dates.update');
         Route::get('/gestion-engins/{machinery}/documents/{document}/preview', [GestionnaireCompanyMachineryController::class, 'previewDocument'])
             ->whereNumber(['machinery', 'document'])
             ->middleware(['manager.permission:machinery.view', 'manager.permission:machinery.download'])
@@ -554,6 +637,11 @@ Route::middleware([
             ->whereNumber(['tooling', 'document', 'version'])
             ->middleware(['manager.permission:toolings.view', 'manager.permission:toolings.download'])
             ->name('toolings.documents.versions.download');
+        Route::patch('/gestion-outillages/{tooling}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateTooling'])
+            ->whereNumber(['tooling', 'document', 'version'])
+            ->scopeBindings()
+            ->middleware(['manager.permission:toolings.view', 'manager.permission:toolings.update'])
+            ->name('toolings.documents.versions.dates.update');
         Route::get('/gestion-outillages/{tooling}/documents/{document}/preview', [GestionnaireCompanyToolingController::class, 'previewDocument'])
             ->whereNumber(['tooling', 'document'])
             ->middleware(['manager.permission:toolings.view', 'manager.permission:toolings.download'])
@@ -590,6 +678,11 @@ Route::middleware([
             ->whereNumber(['company', 'document', 'version'])
             ->middleware('manager.permission:entreprises.download')
             ->name('companies.documents.versions.download');
+        Route::patch('/entreprises/{company}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateCompany'])
+            ->whereNumber(['company', 'document', 'version'])
+            ->scopeBindings()
+            ->middleware('manager.permission:entreprises.edit')
+            ->name('companies.documents.versions.dates.update');
         Route::get('/entreprises/{company}/documents/{document}/preview', [GestionnaireCompanyController::class, 'previewDocument'])
             ->whereNumber(['company', 'document'])
             ->middleware('manager.permission:entreprises.download')
@@ -608,6 +701,15 @@ Route::middleware([
             Route::get('/{prestataire}/entreprise/{company}', [DelegatedDossierController::class, 'showCompany'])
                 ->whereNumber(['prestataire', 'company'])
                 ->name('companies.show');
+            Route::get('/{prestataire}/entreprise/{company}/documents/dossier-complet.zip', [CompanyDocumentsZipController::class, 'downloadForDelegatedManager'])
+                ->whereNumber(['prestataire', 'company'])
+                ->middleware([
+                    'manager.permission:entreprises.download',
+                    'manager.permission:employees.download',
+                    'manager.permission:machinery.download',
+                    'manager.permission:toolings.download',
+                ])
+                ->name('companies.documents.complete-zip');
             Route::get('/{prestataire}/entreprise/create', [DelegatedDossierController::class, 'createCompany'])
                 ->whereNumber('prestataire')
                 ->name('companies.create');
@@ -639,6 +741,10 @@ Route::middleware([
             Route::post('/{prestataire}/entreprise/{company}/documents/{type}', [DelegatedDossierController::class, 'storeCompanyDocument'])
                 ->whereNumber(['prestataire', 'company'])
                 ->name('companies.documents.store');
+            Route::patch('/{prestataire}/entreprise/{company}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateDelegatedCompany'])
+                ->whereNumber(['prestataire', 'company', 'document', 'version'])
+                ->middleware('manager.permission:entreprises.edit')
+                ->name('companies.documents.versions.dates.update');
             Route::get('/{prestataire}/entreprise/{company}/documents/{document}/imported-data', [DelegatedDossierController::class, 'importedCompanyDocumentData'])
                 ->whereNumber(['prestataire', 'company', 'document'])
                 ->name('companies.documents.imported-data');
@@ -671,6 +777,10 @@ Route::middleware([
             Route::post('/{prestataire}/employes/{employee}/documents/{type}', [DelegatedDossierController::class, 'storeEmployeeDocument'])
                 ->whereNumber(['prestataire', 'employee'])
                 ->name('employees.documents.store');
+            Route::patch('/{prestataire}/employes/{employee}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateDelegatedEmployee'])
+                ->whereNumber(['prestataire', 'employee', 'document', 'version'])
+                ->middleware('manager.permission:employees.edit')
+                ->name('employees.documents.versions.dates.update');
             Route::post('/{prestataire}/employes/{employee}/documents/{document}/approve', [GestionnaireCompanyEmployeeController::class, 'approveDelegatedDocument'])
                 ->whereNumber(['prestataire', 'employee', 'document'])
                 ->middleware('manager.permission:employees.validate')
@@ -698,6 +808,10 @@ Route::middleware([
             Route::post('/{prestataire}/engins/{machinery}/documents/{type}', [DelegatedDossierController::class, 'storeMachineryDocument'])
                 ->whereNumber(['prestataire', 'machinery'])
                 ->name('machinery.documents.store');
+            Route::patch('/{prestataire}/engins/{machinery}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateDelegatedMachinery'])
+                ->whereNumber(['prestataire', 'machinery', 'document', 'version'])
+                ->middleware(['manager.permission:machinery.view', 'manager.permission:machinery.update'])
+                ->name('machinery.documents.versions.dates.update');
             Route::post('/{prestataire}/engins/{machinery}/submit', [DelegatedDossierController::class, 'submitMachinery'])
                 ->whereNumber(['prestataire', 'machinery'])
                 ->name('machinery.submit');
@@ -720,6 +834,10 @@ Route::middleware([
             Route::post('/{prestataire}/outillages/{tooling}/documents/{type}', [DelegatedDossierController::class, 'storeToolingDocument'])
                 ->whereNumber(['prestataire', 'tooling'])
                 ->name('toolings.documents.store');
+            Route::patch('/{prestataire}/outillages/{tooling}/documents/{document}/versions/{version}/dates', [DocumentVersionDatesController::class, 'updateDelegatedTooling'])
+                ->whereNumber(['prestataire', 'tooling', 'document', 'version'])
+                ->middleware(['manager.permission:toolings.view', 'manager.permission:toolings.update'])
+                ->name('toolings.documents.versions.dates.update');
             Route::post('/{prestataire}/outillages/{tooling}/submit', [DelegatedDossierController::class, 'submitTooling'])
                 ->whereNumber(['prestataire', 'tooling'])
                 ->name('toolings.submit');

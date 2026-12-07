@@ -150,8 +150,8 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->actingAs($manager)
             ->get(route('gestionnaire.companies.show', $company))
             ->assertOk()
-            ->assertSee('Consulter et gérer la liste Excel')
-            ->assertSee(route('gestionnaire.companies.documents.excel.show', [$company, $document]), false)
+            ->assertSee('Consulter les données et valider les lignes Excel')
+            ->assertSee(route('gestionnaire.companies.documents.excel.review.show', [$company, $document]), false)
             ->assertDontSee('Contenu de la liste du personnel')
             ->assertDontSee('CIN-001');
         $this->get(route('gestionnaire.companies.documents.excel.show', [$company, $document]))
@@ -236,7 +236,7 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
 
         $this->get(route('gestionnaire.companies.show', $company))
             ->assertOk()
-            ->assertSee('Consulter et gérer la liste Excel')
+            ->assertSee('Consulter les données et valider les lignes Excel')
             ->assertDontSee('Vérifier le numéro de cadenas.');
         $this->get(route('gestionnaire.companies.documents.excel.show', [$company, $document]))
             ->assertOk()
@@ -301,7 +301,7 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->actingAs($readOnlyManager)
             ->get(route('gestionnaire.companies.show', $company))
             ->assertOk()
-            ->assertSee('Consulter et gérer la liste Excel')
+            ->assertSee('Consulter les données et valider les lignes Excel')
             ->assertDontSee('PRIVE-001');
         $this->get(route('gestionnaire.companies.documents.excel.show', [$company, $document]))
             ->assertOk()
@@ -363,7 +363,7 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->assertSame(0, $company->employees()->count());
     }
 
-    public function test_personnel_document_card_links_to_bulk_entry_and_preserves_document_actions(): void
+    public function test_personnel_document_card_hides_old_bulk_entry_link_and_preserves_document_actions(): void
     {
         $prestataire = $this->makeUser('prestataire', 'Prestataire document personnel');
         $company = $this->makeCompany($prestataire, 'Entreprise document personnel');
@@ -391,13 +391,12 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
             ->get(route('prestataire.companies.show', $company));
 
         $response->assertOk()
-            ->assertSee('Ajouter / Gérer la liste du personnel')
-            ->assertSee('href="'.$escapedBulkEntryUrl.'"', false)
+            ->assertDontSee('Ajouter / Gérer la liste du personnel')
+            ->assertDontSee('href="'.$escapedBulkEntryUrl.'"', false)
             ->assertSee('href="'.$downloadUrl.'"', false)
             ->assertSee('action="'.$removeUrl.'"', false)
             ->assertSee('action="'.$uploadUrl.'"', false)
             ->assertSee('Téléverser / remplacer');
-        $this->assertSame(1, substr_count((string) $response->getContent(), $escapedBulkEntryUrl));
 
         $this->get($bulkEntryUrl)
             ->assertOk()
@@ -419,7 +418,7 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->assertSame(0, $document->versions()->count());
     }
 
-    public function test_personnel_document_card_keeps_legacy_batches_visible_without_linking_them_implicitly(): void
+    public function test_personnel_document_card_hides_legacy_batch_block_without_deleting_batch_data(): void
     {
         $prestataire = $this->makeUser('prestataire', 'Prestataire liste historique');
         $company = $this->makeCompany($prestataire, 'Entreprise liste historique');
@@ -441,9 +440,11 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->actingAs($prestataire)
             ->get(route('prestataire.companies.show', $company))
             ->assertOk()
-            ->assertSee('Ancienne liste non rattachée au document')
-            ->assertSee(route('prestataire.employees.bulk.show', $batch), false);
+            ->assertDontSee('Listes du personnel')
+            ->assertDontSee('Ancienne liste non rattachée au document')
+            ->assertDontSee(route('prestataire.employees.bulk.show', $batch), false);
 
+        $this->assertModelExists($batch);
         $this->assertNull($batch->fresh()->source_document_id);
     }
 
@@ -460,7 +461,7 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->actingAs($prestataire)
             ->get(route('prestataire.companies.show', $company))
             ->assertOk()
-            ->assertSee(str_replace(
+            ->assertDontSee(str_replace(
                 '&',
                 '&amp;',
                 route('prestataire.employees.bulk.create', $context),
@@ -1107,7 +1108,7 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->actingAs($prestataire)
             ->get(route('prestataire.companies.show', $company))
             ->assertOk()
-            ->assertSee(route('prestataire.employees.bulk.export-approved', $batch), false);
+            ->assertDontSee(route('prestataire.employees.bulk.export-approved', $batch), false);
         $this->assertDatabaseHas('company_bulk_entry_row_histories', [
             'row_id' => $row->getKey(),
             'action' => 'corrected',
@@ -1321,7 +1322,7 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->get('/prestataire/mon-equipe/listes')->assertMethodNotAllowed();
         $this->get(route('prestataire.companies.show', $company))
             ->assertOk()
-            ->assertSee(str_replace(
+            ->assertDontSee(str_replace(
                 '&',
                 '&amp;',
                 route('prestataire.employees.bulk.create', [

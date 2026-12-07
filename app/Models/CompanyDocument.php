@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasDocumentVersionDates;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,6 +27,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 ])]
 class CompanyDocument extends Model
 {
+    use HasDocumentVersionDates;
+
     public const STATUS_DRAFT = 'draft';
 
     public const STATUS_PENDING = 'pending';
@@ -96,7 +99,7 @@ class CompanyDocument extends Model
 
     public function currentVersionData(): ?CompanyDocumentVersion
     {
-        return $this->versions()->where('is_current', true)->first();
+        return $this->currentVersion()->first();
     }
 
     public function reviewHistory(): HasMany

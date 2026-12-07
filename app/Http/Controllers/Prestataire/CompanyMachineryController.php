@@ -430,6 +430,8 @@ class CompanyMachineryController extends Controller
                     'file_name' => $fileName,
                     'file_path' => $path,
                     'mime_type' => $file->getMimeType(),
+                    'issued_at' => $validated['issued_at'] ?? null,
+                    'expires_at' => $validated['expires_at'] ?? null,
                     'uploaded_by' => $prestataire->getKey(),
                     'uploaded_at' => now(),
                     'notes' => $currentVersion === null

@@ -9,6 +9,12 @@
             <h2 class="mt-1 text-2xl font-bold tracking-tight text-slate-900">{{ $company->name }}</h2>
         </div>
         <div class="flex flex-wrap gap-2">
+            <a href="{{ route('prestataire.companies.documents.complete-zip', $company) }}" class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">
+                <svg viewBox="0 0 24 24" fill="none" class="h-4 w-4" aria-hidden="true">
+                    <path d="M12 3.75v11m0 0 4-4m-4 4-4-4M4.75 15.75v3.5h14.5v-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Télécharger le dossier complet (.ZIP)
+            </a>
             <a href="{{ route('prestataire.companies.edit', $company) }}" class="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Modifier</a>
             @if (in_array($company->status, ['draft', 'rejected'], true))
                 <form method="POST" action="{{ route('prestataire.companies.submit', $company) }}">
@@ -23,6 +29,11 @@
         @if (session('status'))
             <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900" role="status">
                 {{ session('status') }}
+            </div>
+        @endif
+        @if (session('error'))
+            <div class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900" role="alert">
+                {{ session('error') }}
             </div>
         @endif
 
@@ -92,50 +103,27 @@
                             {{ $document->status }}
                         </span>
                     </div>
-                    @if ($document->type === \App\Models\CompanyDocument::TYPE_LISTE_PERSONNEL)
-                        <div class="mt-4">
-                            <a
-                                href="{{ route('prestataire.employees.bulk.create', [
-                                    'company_id' => $company->getKey(),
-                                    'document_type' => $document->type,
-                                ]) }}"
-                                class="inline-flex min-h-10 items-center justify-center rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800"
-                            >
-                                Ajouter / Gérer la liste du personnel
-                            </a>
-                        </div>
-                        <div class="mt-4 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
-                            <h4 class="text-sm font-semibold text-slate-900">Listes du personnel</h4>
-                            <p class="mt-1 text-xs text-slate-600">Les exports approuvés sont séparés du fichier documentaire. Les anciennes listes sans rattachement sont signalées.</p>
-                            <div class="mt-3 space-y-2">
-                                @forelse ($employeeBulkBatches as $batch)
-                                    <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-100 bg-white px-3 py-2.5">
-                                        <div>
-                                            <p class="text-sm font-semibold text-slate-800">{{ $batch->source === 'excel' ? 'Import Excel' : 'Saisie manuelle' }}</p>
-                                            <p class="mt-0.5 text-xs text-slate-600">
-                                                {{ $batch->active_rows_count }} ligne(s)
-                                                · {{ str_replace('_', ' ', ucfirst($batch->status)) }}
-                                            </p>
-                                            @if (filled($batch->source_file_name))
-                                                <p class="mt-0.5 text-xs text-slate-500">{{ $batch->source_file_name }}</p>
-                                            @endif
-                                            @if ($batch->source_document_id === null && $batch->status !== 'draft')
-                                                <p class="mt-1 text-xs font-semibold text-amber-800">Ancienne liste non rattachée au document</p>
-                                            @endif
-                                        </div>
-                                        <div class="flex flex-wrap gap-2">
-                                            <a href="{{ route('prestataire.employees.bulk.show', $batch) }}" class="inline-flex min-h-9 items-center rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">Ouvrir</a>
-                                            @if ($batch->approved_rows_count > 0)
-                                                <a href="{{ route('prestataire.employees.bulk.export-approved', $batch) }}" class="inline-flex min-h-9 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">Exporter les lignes approuvées</a>
-                                            @endif
-                                        </div>
-                                    </div>
-                                @empty
-                                    <p class="text-sm text-slate-600">Aucune liste n’est encore liée à ce document.</p>
-                                @endforelse
+                    @foreach ($document->versions as $documentVersion)
+                        @php($versionBatch = $bulkEntryBatchesByVersion->get($documentVersion->getKey()))
+                        @if ($versionBatch)
+                            <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-100 bg-blue-50/60 p-3">
+                                <div>
+                                    <p class="text-sm font-semibold text-slate-800">
+                                        Version {{ $documentVersion->version }}
+                                        · {{ $versionBatch->active_rows_count }} ligne(s)
+                                        · {{ str_replace('_', ' ', ucfirst($versionBatch->status)) }}
+                                    </p>
+                                    <p class="mt-1 break-all text-xs text-slate-600">{{ $documentVersion->file_name }}</p>
+                                </div>
+                                <a
+                                    href="{{ route('prestataire.companies.documents.excel.show', [$company, $document, $documentVersion, $versionBatch]) }}"
+                                    class="inline-flex min-h-10 items-center justify-center rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800"
+                                >
+                                    {{ $documentVersion->is_current ? 'Voir les données Excel' : 'Consulter cette version' }}
+                                </a>
                             </div>
-                        </div>
-                    @endif
+                        @endif
+                    @endforeach
                     <div class="mt-4 flex flex-wrap gap-2">
                         @if ($document->file_path)
                             @include('shared.private-document-actions', [
@@ -164,21 +152,36 @@
                             </button>
                         </form>
                     @endif
-                    <form method="POST" action="{{ route('prestataire.companies.documents.store', ['company' => $company, 'documentType' => $document->type]) }}" enctype="multipart/form-data" class="mt-4 space-y-3">
+                    <form method="POST" action="{{ route('prestataire.companies.documents.store', ['company' => $company, 'documentType' => $document->type]) }}" enctype="multipart/form-data" data-document-upload-form data-document-id="{{ $document->getKey() }}" class="mt-4 space-y-3">
                         @csrf
                         <x-file-upload
                             name="document"
                             :accept="in_array($document->type, \App\Models\CompanyDocument::hseTypes(), true) ? '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png' : '.pdf,.jpg,.jpeg,.png,.xls,.xlsx,.doc,.docx'"
                             :max-bytes="10485760"
                         />
+                        <div>
+                            <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’émission du fichier téléversé</label>
+                            <input type="date" name="issued_at" value="{{ old('issued_at', $document->effectiveIssuedAt()?->format('Y-m-d')) }}" class="form-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                        </div>
                         @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyDocument::class, $document->type))
                             <div>
-                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’expiration</label>
-                                <input type="date" name="expires_at" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                <label class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’expiration du fichier téléversé</label>
+                                <input type="date" name="expires_at" value="{{ old('expires_at', $document->effectiveExpiresAt()?->format('Y-m-d')) }}" class="form-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                             </div>
+                        @endif
+                        @if ($document->file_path)
+                            <p class="text-xs text-slate-600">Ce formulaire téléverse ou remplace un fichier. Pour modifier les dates de la version actuelle sans fichier, utilisez « Modifier les dates » ci-dessous.</p>
                         @endif
                         <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700">Téléverser / remplacer</button>
                     </form>
+                    @php($dateEditableVersion = $document->versions->firstWhere('is_current', true))
+                    @include('shared.current-document-version-date-editor', [
+                        'resource' => $company,
+                        'document' => $document,
+                        'version' => $dateEditableVersion,
+                        'dateUpdateRoute' => 'prestataire.companies.documents.versions.dates.update',
+                        'canEditDates' => true,
+                    ])
                 </div>
             @endforeach
         </div>
@@ -220,7 +223,10 @@
         'resource' => $company,
         'previewRoute' => 'prestataire.companies.documents.versions.preview',
         'downloadRoute' => 'prestataire.companies.documents.versions.download',
+        'dateUpdateRoute' => 'prestataire.companies.documents.versions.dates.update',
+        'canEditDates' => true,
         'canDownload' => true,
+        'inlineCurrentVersionEditor' => true,
     ])
     @include('shared.company-list-import-modal')
 @endsection

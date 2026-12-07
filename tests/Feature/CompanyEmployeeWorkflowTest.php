@@ -1195,16 +1195,14 @@ class CompanyEmployeeWorkflowTest extends TestCase
             ->assertSeeText('en attente de validation');
 
         $permit->update(['status' => CompanyEmployeeDocument::STATUS_VALIDATED]);
-        $at->update([
-            'status' => CompanyEmployeeDocument::STATUS_VALIDATED,
-            'expires_at' => now()->subDay()->toDateString(),
-        ]);
+        $at->update(['status' => CompanyEmployeeDocument::STATUS_VALIDATED]);
+        $at->currentVersion()->firstOrFail()->update(['expires_at' => now()->subDay()->toDateString()]);
         $this->post(route('gestionnaire.employees.approve', $employee))
             ->assertStatus(409)
             ->assertSeeText('AT nominative')
             ->assertSeeText('date d’expiration dépassée');
 
-        $at->update(['expires_at' => now()->addYear()->toDateString()]);
+        $at->currentVersion()->firstOrFail()->update(['expires_at' => now()->addYear()->toDateString()]);
         $this->post(route('gestionnaire.employees.approve', $employee))
             ->assertRedirect(route('gestionnaire.employees.show', $employee));
 

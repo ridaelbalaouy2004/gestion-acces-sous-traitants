@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasDocumentVersionDates;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,6 +27,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 ])]
 class CompanyEmployeeDocument extends Model
 {
+    use HasDocumentVersionDates;
+
     public const STATUS_DRAFT = 'draft';
 
     public const STATUS_PENDING = 'pending';

@@ -99,8 +99,8 @@
                                 'downloadLabel' => 'Télécharger le document',
                                 'fileName' => $document->file_name,
                             ])
-                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) && $document->expires_at)
-                                <span class="text-slate-600">Expire le {{ $document->expires_at->format('d/m/Y') }}</span>
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) && $document->effectiveExpiresAt())
+                                <span class="text-slate-600">Expire le {{ $document->effectiveExpiresAt()->format('d/m/Y') }}</span>
                             @endif
                         </div>
                     @endif
@@ -120,9 +120,9 @@
                         </form>
                     @endif
 
-                    <form method="POST" action="{{ route('prestataire.employees.documents.store', [$employee, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                    <form method="POST" action="{{ route('prestataire.employees.documents.store', [$employee, $document->type]) }}" enctype="multipart/form-data" data-document-upload-form data-document-id="{{ $document->getKey() }}" class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                         @csrf
-                        <div class="grid gap-4 {{ \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) ? 'sm:grid-cols-2' : '' }}">
+                        <div class="grid gap-4 {{ \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type) ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }}">
                             <div>
                                 <label for="document-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">{{ $document->file_path ? 'Remplacer le fichier' : 'Téléverser le fichier' }}</label>
                                 <x-file-upload
@@ -135,16 +135,31 @@
                                 <p class="mt-1 text-xs text-slate-500">PDF, JPG, JPEG ou PNG · 10 Mo maximum.</p>
                                 @error('document')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                             </div>
+                            <div>
+                                <label for="issued-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’émission du fichier téléversé</label>
+                                <input id="issued-{{ $document->type }}" name="issued_at" type="date" value="{{ old('issued_at', $document->effectiveIssuedAt()?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                            </div>
                             @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyEmployeeDocument::class, $document->type))
                                 <div>
-                                    <label for="expires-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration <span class="font-normal text-slate-500">(si applicable)</span></label>
-                                    <input id="expires-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                    <label for="expires-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration du fichier téléversé</label>
+                                    <input id="expires-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->effectiveExpiresAt()?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                                     @error('expires_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                                 </div>
                             @endif
                         </div>
+                        @if ($document->file_path)
+                            <p class="text-xs text-slate-600">Ce formulaire téléverse ou remplace un fichier. Pour modifier les dates de la version actuelle sans fichier, utilisez « Modifier les dates » ci-dessous.</p>
+                        @endif
                         <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100">Enregistrer le document</button>
                     </form>
+                    @php($dateEditableVersion = $document->versions->firstWhere('is_current', true))
+                    @include('shared.current-document-version-date-editor', [
+                        'resource' => $employee,
+                        'document' => $document,
+                        'version' => $dateEditableVersion,
+                        'dateUpdateRoute' => 'prestataire.employees.documents.versions.dates.update',
+                        'canEditDates' => true,
+                    ])
                 </article>
             @endforeach
         </section>
@@ -358,7 +373,10 @@
             'resource' => $employee,
             'previewRoute' => 'prestataire.employees.documents.versions.preview',
             'downloadRoute' => 'prestataire.employees.documents.versions.download',
+            'dateUpdateRoute' => 'prestataire.employees.documents.versions.dates.update',
+            'canEditDates' => true,
             'canDownload' => true,
+            'inlineCurrentVersionEditor' => true,
         ])
     </section>
 @endsection

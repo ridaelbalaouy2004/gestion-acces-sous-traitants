@@ -17,7 +17,7 @@ class CompanyBulkEntryEmployeeSpreadsheetService
 
     public function template(): Spreadsheet
     {
-        return $this->buildSpreadsheet(collect());
+        return $this->buildSpreadsheet(collect(), CompanyDocument::TYPE_LISTE_PERSONNEL);
     }
 
     public function export(CompanyBulkEntryBatch $batch, bool $approvedOnly = false): Spreadsheet
@@ -31,7 +31,7 @@ class CompanyBulkEntryEmployeeSpreadsheetService
             ->orderBy('id')
             ->get();
 
-        return $this->buildSpreadsheet($rows);
+        return $this->buildSpreadsheet($rows, $this->documentTypeForModule($batch->module));
     }
 
     /**
@@ -39,7 +39,7 @@ class CompanyBulkEntryEmployeeSpreadsheetService
      */
     public function submission(iterable $rows): Spreadsheet
     {
-        return $this->buildSpreadsheet($rows);
+        return $this->buildSpreadsheet($rows, CompanyDocument::TYPE_LISTE_PERSONNEL);
     }
 
     public function documentFileName(Company $company): string
@@ -58,19 +58,30 @@ class CompanyBulkEntryEmployeeSpreadsheetService
     public function exportFileName(CompanyBulkEntryBatch $batch, bool $approvedOnly = false): string
     {
         $suffix = $approvedOnly ? 'approuvees' : 'revue';
+        $name = match ($batch->module) {
+            CompanyBulkEntryBatch::MODULE_EMPLOYEES => 'liste-personnel',
+            CompanyBulkEntryBatch::MODULE_MACHINERY => 'liste-materiel',
+            CompanyBulkEntryBatch::MODULE_TOOLING => 'liste-outillage',
+            default => throw new \InvalidArgumentException("Unsupported bulk entry module [{$batch->module}]."),
+        };
 
-        return 'liste-personnel-lot-'.$batch->getKey().'-'.$suffix.'.xlsx';
+        return $name.'-lot-'.$batch->getKey().'-'.$suffix.'.xlsx';
     }
 
     /**
      * @param  iterable<CompanyBulkEntryRow>  $rows
      */
-    private function buildSpreadsheet(iterable $rows): Spreadsheet
+    private function buildSpreadsheet(iterable $rows, string $documentType): Spreadsheet
     {
-        $definitions = $this->schema->definitionsForDocumentType(CompanyDocument::TYPE_LISTE_PERSONNEL);
+        $definitions = $this->schema->definitionsForDocumentType($documentType);
         $spreadsheet = new Spreadsheet;
         $worksheet = $spreadsheet->getActiveSheet();
-        $worksheet->setTitle('Mon équipe');
+        $worksheet->setTitle(match ($documentType) {
+            CompanyDocument::TYPE_LISTE_PERSONNEL => 'Mon équipe',
+            CompanyDocument::TYPE_LISTE_MATERIEL => 'Engins et machines',
+            CompanyDocument::TYPE_LISTE_OUTILLAGE => 'Outillage',
+            default => throw new \InvalidArgumentException("Unsupported document type [{$documentType}]."),
+        });
 
         foreach (array_values($definitions) as $index => $definition) {
             $column = $index + 1;
@@ -102,5 +113,15 @@ class CompanyBulkEntryEmployeeSpreadsheetService
         $worksheet->setAutoFilter('A1:'.$lastColumn.$lastRow);
 
         return $spreadsheet;
+    }
+
+    private function documentTypeForModule(string $module): string
+    {
+        return match ($module) {
+            CompanyBulkEntryBatch::MODULE_EMPLOYEES => CompanyDocument::TYPE_LISTE_PERSONNEL,
+            CompanyBulkEntryBatch::MODULE_MACHINERY => CompanyDocument::TYPE_LISTE_MATERIEL,
+            CompanyBulkEntryBatch::MODULE_TOOLING => CompanyDocument::TYPE_LISTE_OUTILLAGE,
+            default => throw new \InvalidArgumentException("Unsupported bulk entry module [{$module}]."),
+        };
     }
 }

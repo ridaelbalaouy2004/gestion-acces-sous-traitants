@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Company;
+use App\Models\CompanyBulkEntryBatch;
+use App\Models\CompanyBulkEntryRow;
+use App\Models\CompanyBulkEntryRowHistory;
 use App\Models\CompanyDocument;
 use App\Models\CompanyEmployee;
 use App\Models\CompanyEmployeeDocument;
@@ -71,6 +74,7 @@ class CompanyListImportTest extends TestCase
         $document = $company->documents()
             ->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)
             ->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $previewUrl = route('prestataire.companies.documents.import-preview', [$company, $document]);
         $previewResponse = $this->get($previewUrl)
             ->assertOk()
@@ -161,6 +165,7 @@ class CompanyListImportTest extends TestCase
             ])
             ->assertRedirect();
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $previewUrl = route('prestataire.companies.documents.import-preview', [$company, $document]);
 
         $initialPreview = $this->get($previewUrl)
@@ -218,6 +223,7 @@ class CompanyListImportTest extends TestCase
             ->assertRedirect();
 
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_OUTILLAGE)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $previewUrl = route('prestataire.companies.documents.import-preview', [$company, $document]);
         $previewResponse = $this->get($previewUrl)
             ->assertOk()
@@ -275,6 +281,7 @@ class CompanyListImportTest extends TestCase
             ->assertRedirect();
 
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_MATERIEL)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $previewUrl = route('prestataire.companies.documents.import-preview', [$company, $document]);
         $previewResponse = $this->get($previewUrl)
             ->assertOk()
@@ -321,6 +328,7 @@ class CompanyListImportTest extends TestCase
             ->assertRedirect();
 
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $previewUrl = route('prestataire.companies.documents.import-preview', [$company, $document]);
         $previewResponse = $this->get($previewUrl)
             ->assertOk()
@@ -363,6 +371,7 @@ class CompanyListImportTest extends TestCase
             ]), ['document' => $upload])
             ->assertRedirect();
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $previewUrl = route('gestionnaire.delegated.companies.documents.import-preview', [
             $provider,
             $company,
@@ -410,7 +419,8 @@ class CompanyListImportTest extends TestCase
         $this->actingAs($manager)
             ->get(route('gestionnaire.companies.show', $company))
             ->assertOk()
-            ->assertSee('Consulter et gérer la liste Excel')
+            ->assertSee('Consulter les données et valider les lignes Excel')
+            ->assertSee(route('gestionnaire.companies.documents.excel.review.show', [$company, $document]), false)
             ->assertDontSee('Voir les données Excel');
         $this->actingAs($manager)
             ->get(route('gestionnaire.companies.documents.excel.show', [$company, $document]))
@@ -476,13 +486,12 @@ class CompanyListImportTest extends TestCase
             ->get($delegatedShowUrl)
             ->assertOk()
             ->assertSee($document->file_name)
-            ->assertSee($delegatedPreviewUrl, false)
+            ->assertDontSee($delegatedPreviewUrl, false)
             ->assertSee(route('gestionnaire.delegated.companies.documents.approve', [$provider, $company, $document]), false)
             ->assertSee(route('gestionnaire.delegated.companies.documents.reject', [$provider, $company, $document]), false);
         $this->actingAs($manager)
             ->get($delegatedPreviewUrl)
-            ->assertOk()
-            ->assertSee('Sara');
+            ->assertNotFound();
 
         $this->actingAs($manager)
             ->post(route('gestionnaire.delegated.companies.documents.reject', [$provider, $company, $document]), [
@@ -518,6 +527,7 @@ class CompanyListImportTest extends TestCase
             ->assertRedirect();
 
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $previewResponse = $this->actingAs($provider)
             ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
             ->assertOk();
@@ -567,6 +577,7 @@ class CompanyListImportTest extends TestCase
             ->assertRedirect();
 
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $preview = $this->actingAs($provider)
             ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
             ->assertOk()
@@ -608,6 +619,7 @@ class CompanyListImportTest extends TestCase
             ->assertRedirect();
 
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $preview = $this->actingAs($provider)
             ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
             ->assertOk()
@@ -633,6 +645,7 @@ class CompanyListImportTest extends TestCase
             ->assertRedirect();
 
         $document->refresh();
+        $this->restoreLegacyImportWorkflow($document);
         $replacementPreview = $this->actingAs($provider)
             ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
             ->assertOk()
@@ -672,6 +685,7 @@ class CompanyListImportTest extends TestCase
             ->assertRedirect();
 
         $document = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($document);
         $preview = $this->actingAs($provider)
             ->get(route('prestataire.companies.documents.import-preview', [$company, $document]))
             ->assertOk()
@@ -715,6 +729,7 @@ class CompanyListImportTest extends TestCase
             ->assertRedirect();
 
         $excelDocument = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL)->firstOrFail();
+        $this->restoreLegacyImportWorkflow($excelDocument);
         $preview = $this->actingAs($provider)
             ->get(route('prestataire.companies.documents.import-preview', [$company, $excelDocument]))
             ->assertOk()
@@ -905,6 +920,25 @@ class CompanyListImportTest extends TestCase
         );
 
         return $manager;
+    }
+
+    /**
+     * Simulate a pre-Bulk Entry Excel version for the legacy importer tests.
+     */
+    private function restoreLegacyImportWorkflow(CompanyDocument $document): void
+    {
+        $versionIds = $document->versions()->pluck('id');
+        $batchIds = CompanyBulkEntryBatch::query()
+            ->where('source_document_id', $document->getKey())
+            ->whereIn('source_document_version_id', $versionIds)
+            ->pluck('id');
+        $rowIds = CompanyBulkEntryRow::query()
+            ->whereIn('batch_id', $batchIds)
+            ->pluck('id');
+
+        CompanyBulkEntryRowHistory::query()->whereIn('row_id', $rowIds)->delete();
+        CompanyBulkEntryRow::query()->whereIn('batch_id', $batchIds)->delete();
+        CompanyBulkEntryBatch::query()->whereKey($batchIds)->delete();
     }
 
     private function makeCompany(User $provider, string $name): Company

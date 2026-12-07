@@ -9,21 +9,29 @@
         'company' => [
             'previewRoute' => 'gestionnaire.companies.documents.versions.preview',
             'downloadRoute' => 'gestionnaire.companies.documents.versions.download',
+            'dateUpdateRoute' => 'gestionnaire.delegated.companies.documents.versions.dates.update',
+            'editPermission' => 'entreprises.edit',
             'permission' => 'entreprises.download',
         ],
         'employee' => [
             'previewRoute' => 'gestionnaire.employees.documents.versions.preview',
             'downloadRoute' => 'gestionnaire.employees.documents.versions.download',
+            'dateUpdateRoute' => 'gestionnaire.delegated.employees.documents.versions.dates.update',
+            'editPermission' => 'employees.edit',
             'permission' => 'employees.download',
         ],
         'machinery' => [
             'previewRoute' => 'gestionnaire.machinery.documents.versions.preview',
             'downloadRoute' => 'gestionnaire.machinery.documents.versions.download',
+            'dateUpdateRoute' => 'gestionnaire.delegated.machinery.documents.versions.dates.update',
+            'editPermission' => 'machinery.update',
             'permission' => 'machinery.download',
         ],
         'tooling' => [
             'previewRoute' => 'gestionnaire.toolings.documents.versions.preview',
             'downloadRoute' => 'gestionnaire.toolings.documents.versions.download',
+            'dateUpdateRoute' => 'gestionnaire.delegated.toolings.documents.versions.dates.update',
+            'editPermission' => 'toolings.update',
             'permission' => 'toolings.download',
         ],
     };
@@ -35,10 +43,11 @@
             @php
                 $hasFile = filled($document->file_path);
                 $requiresExpirationDate = \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyDocument::class, $document->type);
+                $expiresAt = $document->effectiveExpiresAt();
                 $needsRenewal = $hasFile
                     && $requiresExpirationDate
-                    && $document->expires_at !== null
-                    && $document->expires_at->lt(today());
+                    && $expiresAt !== null
+                    && $expiresAt->lt(today());
                 [$fileStatusLabel, $fileStatusClasses] = match (true) {
                     ! $hasFile => ['Manquant', 'bg-rose-100 text-rose-800'],
                     $needsRenewal => ['À renouveler', 'bg-amber-100 text-amber-900'],
@@ -141,21 +150,39 @@
                         @endif
                     </div>
                 @endif
-                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" data-document-upload-form data-document-id="{{ $document->getKey() }}" class="mt-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                     @csrf
                     <x-file-upload
                         name="document"
                         :accept="in_array($document->type, \App\Models\CompanyDocument::hseTypes(), true) ? '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png' : '.pdf,.jpg,.jpeg,.png,.xls,.xlsx,.doc,.docx'"
                         :max-bytes="10485760"
                     />
+                    <div>
+                        <label for="issued-{{ $record->id }}-{{ $document->type }}" class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’émission du fichier téléversé</label>
+                        <input id="issued-{{ $record->id }}-{{ $document->type }}" type="date" name="issued_at" value="{{ old('issued_at', $document->effectiveIssuedAt()?->format('Y-m-d')) }}" class="form-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                    </div>
                     @if ($requiresExpirationDate)
                         <div>
-                            <label for="expires-{{ $record->id }}-{{ $document->type }}" class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’expiration</label>
-                            <input id="expires-{{ $record->id }}-{{ $document->type }}" type="date" name="expires_at" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                            <label for="expires-{{ $record->id }}-{{ $document->type }}" class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’expiration du fichier téléversé</label>
+                            <input id="expires-{{ $record->id }}-{{ $document->type }}" type="date" name="expires_at" value="{{ old('expires_at', $expiresAt?->format('Y-m-d')) }}" class="form-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                         </div>
+                    @endif
+                    @if ($document->file_path)
+                        <p class="text-xs text-slate-600">Ce formulaire téléverse ou remplace un fichier. Pour modifier les dates de la version actuelle sans fichier, utilisez « Modifier les dates » ci-dessous.</p>
                     @endif
                     <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#164f43] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#123e36] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164f43]">Téléverser / remplacer</button>
                 </form>
+                @php
+                    $dateEditableVersion = $document->versions->firstWhere('is_current', true);
+                @endphp
+                @include('shared.current-document-version-date-editor', [
+                    'resource' => $record,
+                    'document' => $document,
+                    'version' => $dateEditableVersion,
+                    'dateUpdateRoute' => $versionHistory['dateUpdateRoute'],
+                    'dateUpdateRoutePrefix' => [$prestataire],
+                    'canEditDates' => auth()->user()->hasPermission($versionHistory['editPermission']),
+                ])
                 @if (
                     $document->type === \App\Models\CompanyDocument::TYPE_LISTE_PERSONNEL
                     && auth()->user()->hasPermission('employees.view')
@@ -246,7 +273,11 @@
         'resource' => $record,
         'previewRoute' => $versionHistory['previewRoute'],
         'downloadRoute' => $versionHistory['downloadRoute'],
+        'dateUpdateRoute' => $versionHistory['dateUpdateRoute'],
+        'dateUpdateRoutePrefix' => [$prestataire],
+        'canEditDates' => auth()->user()->hasPermission($versionHistory['editPermission']),
         'canDownload' => auth()->user()->hasPermission($versionHistory['permission']),
+        'inlineCurrentVersionEditor' => true,
         'theme' => 'green',
     ])
 @elseif ($kind === 'employee')
@@ -313,8 +344,8 @@
                             'fileName' => $document->file_name,
                             'theme' => 'green',
                         ])
-                        @if ($requiresExpirationDate && $document->expires_at)
-                            <span class="text-slate-600">Expire le {{ $document->expires_at->format('d/m/Y') }}</span>
+                        @if ($requiresExpirationDate && $document->effectiveExpiresAt())
+                            <span class="text-slate-600">Expire le {{ $document->effectiveExpiresAt()->format('d/m/Y') }}</span>
                         @endif
                     </div>
                 @endif
@@ -372,9 +403,9 @@
                         @endif
                     </div>
                 @endif
-                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" data-document-upload-form data-document-id="{{ $document->getKey() }}" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                     @csrf
-                    <div class="grid gap-4 {{ $requiresExpirationDate ? 'sm:grid-cols-2' : '' }}">
+                    <div class="grid gap-4 {{ $requiresExpirationDate ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }}">
                         <div>
                             <label for="document-{{ $record->id }}-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">{{ $document->file_path ? 'Remplacer le fichier' : 'Téléverser le fichier' }}</label>
                             <x-file-upload
@@ -387,16 +418,35 @@
                             <p class="mt-1 text-xs text-slate-500">PDF, JPG, JPEG ou PNG · 10 Mo maximum.</p>
                             @error('document')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                         </div>
+                        <div>
+                            <label for="issued-{{ $record->id }}-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’émission du fichier téléversé</label>
+                            <input id="issued-{{ $record->id }}-{{ $document->type }}" name="issued_at" type="date" value="{{ old('issued_at', $document->effectiveIssuedAt()?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                            @error('issued_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                        </div>
                         @if ($requiresExpirationDate)
                             <div>
-                                <label for="expires-{{ $record->id }}-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration <span class="font-normal text-slate-500">(si applicable)</span></label>
-                                <input id="expires-{{ $record->id }}-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                <label for="expires-{{ $record->id }}-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration du fichier téléversé</label>
+                                <input id="expires-{{ $record->id }}-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->effectiveExpiresAt()?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                                 @error('expires_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                             </div>
                         @endif
                     </div>
+                    @if ($document->file_path)
+                        <p class="text-xs text-slate-600">Ce formulaire téléverse ou remplace un fichier. Pour modifier les dates de la version actuelle sans fichier, utilisez « Modifier les dates » ci-dessous.</p>
+                    @endif
                     <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl bg-[#164f43] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#123e36] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164f43]">Enregistrer le document</button>
                 </form>
+                @php
+                    $dateEditableVersion = $document->versions->firstWhere('is_current', true);
+                @endphp
+                @include('shared.current-document-version-date-editor', [
+                    'resource' => $record,
+                    'document' => $document,
+                    'version' => $dateEditableVersion,
+                    'dateUpdateRoute' => $versionHistory['dateUpdateRoute'],
+                    'dateUpdateRoutePrefix' => [$prestataire],
+                    'canEditDates' => auth()->user()->hasPermission($versionHistory['editPermission']),
+                ])
                 </div>
             </details>
         @endforeach
@@ -415,7 +465,11 @@
             'resource' => $record,
             'previewRoute' => $versionHistory['previewRoute'],
             'downloadRoute' => $versionHistory['downloadRoute'],
+            'dateUpdateRoute' => $versionHistory['dateUpdateRoute'],
+            'dateUpdateRoutePrefix' => [$prestataire],
+            'canEditDates' => auth()->user()->hasPermission($versionHistory['editPermission']),
             'canDownload' => auth()->user()->hasPermission($versionHistory['permission']),
+            'inlineCurrentVersionEditor' => true,
             'theme' => 'green',
         ])
     </section>
@@ -434,7 +488,10 @@
         @else
             <p class="text-sm text-slate-600">Fiche technique, justificatif d’acquisition, certificats et autres pièces facultatives. Remplacer un fichier conserve ses versions antérieures.</p>
         @endif
-        @forelse ($documents as $document)
+        @if ($documents->isEmpty())
+            <p class="text-sm text-slate-500">Aucun document n’est défini pour ce dossier.</p>
+        @else
+            @foreach ($documents as $document)
             @php
                 $documentClass = $kind === 'machinery'
                     ? \App\Models\CompanyMachineryDocument::class
@@ -473,15 +530,15 @@
                         @endif
                     </div>
                 </div>
-                @if ($document->issued_at || ($requiresExpirationDate && $document->expires_at))
+                @if ($document->effectiveIssuedAt() || ($requiresExpirationDate && $document->effectiveExpiresAt()))
                     <p class="mt-3 text-sm text-slate-600">
-                        @if ($document->issued_at)Émis le {{ $document->issued_at->format('d/m/Y') }}@endif
-                        @if ($document->issued_at && $requiresExpirationDate && $document->expires_at) · @endif
-                        @if ($requiresExpirationDate && $document->expires_at)Expire le {{ $document->expires_at->format('d/m/Y') }}@endif
+                        @if ($document->effectiveIssuedAt())Émis le {{ $document->effectiveIssuedAt()->format('d/m/Y') }}@endif
+                        @if ($document->effectiveIssuedAt() && $requiresExpirationDate && $document->effectiveExpiresAt()) · @endif
+                        @if ($requiresExpirationDate && $document->effectiveExpiresAt())Expire le {{ $document->effectiveExpiresAt()->format('d/m/Y') }}@endif
                     </p>
                 @endif
                 @include('shared.document-rejection-reason', ['document' => $document])
-                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <form method="POST" action="{{ route($uploadRoute, [$prestataire, $record, $document->type]) }}" enctype="multipart/form-data" data-document-upload-form data-document-id="{{ $document->getKey() }}" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                     @csrf
                     <div class="grid gap-4 {{ $requiresExpirationDate ? 'sm:grid-cols-3' : 'sm:grid-cols-2' }}">
                         <div>
@@ -497,31 +554,48 @@
                             @error('document')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                         </div>
                         <div>
-                            <label for="issued-{{ $record->id }}-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’émission</label>
-                            <input id="issued-{{ $record->id }}-{{ $document->type }}" name="issued_at" type="date" value="{{ old('issued_at', $document->issued_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                            <label for="issued-{{ $record->id }}-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’émission du fichier téléversé</label>
+                            <input id="issued-{{ $record->id }}-{{ $document->type }}" name="issued_at" type="date" value="{{ old('issued_at', $document->effectiveIssuedAt()?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                             @error('issued_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                         </div>
                         @if ($requiresExpirationDate)
                             <div>
-                                <label for="expires-{{ $record->id }}-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration</label>
-                                <input id="expires-{{ $record->id }}-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                <label for="expires-{{ $record->id }}-{{ $document->type }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration du fichier téléversé</label>
+                                <input id="expires-{{ $record->id }}-{{ $document->type }}" name="expires_at" type="date" value="{{ old('expires_at', $document->effectiveExpiresAt()?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                                 @error('expires_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                             </div>
                         @endif
                     </div>
+                    @if ($document->file_path)
+                        <p class="text-xs text-slate-600">Ce formulaire téléverse ou remplace un fichier. Pour modifier les dates de la version actuelle sans fichier, utilisez « Modifier les dates » ci-dessous.</p>
+                    @endif
                     <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl bg-[#164f43] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#123e36] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164f43]">Enregistrer le document</button>
                 </form>
+                @php
+                    $dateEditableVersion = $document->versions->firstWhere('is_current', true);
+                @endphp
+                @include('shared.current-document-version-date-editor', [
+                    'resource' => $record,
+                    'document' => $document,
+                    'version' => $dateEditableVersion,
+                    'dateUpdateRoute' => $versionHistory['dateUpdateRoute'],
+                    'dateUpdateRoutePrefix' => [$prestataire],
+                    'canEditDates' => auth()->user()->hasPermission($versionHistory['editPermission']),
+                ])
                 </div>
             </details>
-        @empty
-            <p class="text-sm text-slate-500">Aucun document n’est défini pour ce dossier.</p>
-        @endforelse
+            @endforeach
+        @endif
         @include('shared.company-document-version-history', [
             'documents' => $documents,
             'resource' => $record,
             'previewRoute' => $versionHistory['previewRoute'],
             'downloadRoute' => $versionHistory['downloadRoute'],
+            'dateUpdateRoute' => $versionHistory['dateUpdateRoute'],
+            'dateUpdateRoutePrefix' => [$prestataire],
+            'canEditDates' => auth()->user()->hasPermission($versionHistory['editPermission']),
             'canDownload' => auth()->user()->hasPermission($versionHistory['permission']),
+            'inlineCurrentVersionEditor' => true,
             'theme' => 'green',
         ])
 

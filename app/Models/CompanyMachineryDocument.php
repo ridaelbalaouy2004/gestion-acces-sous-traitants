@@ -2,12 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasDocumentVersionDates;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[Fillable([
     'company_machinery_id',
@@ -26,6 +28,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 ])]
 class CompanyMachineryDocument extends Model
 {
+    use HasDocumentVersionDates;
+
     public const STATUS_DRAFT = 'draft';
 
     public const STATUS_PENDING = 'pending';
@@ -71,6 +75,13 @@ class CompanyMachineryDocument extends Model
     public function versions(): HasMany
     {
         return $this->hasMany(CompanyMachineryDocumentVersion::class)->orderBy('version');
+    }
+
+    public function currentVersion(): HasOne
+    {
+        return $this->hasOne(CompanyMachineryDocumentVersion::class)
+            ->where('is_current', true)
+            ->orderByDesc('version');
     }
 
     public static function allTypes(): array

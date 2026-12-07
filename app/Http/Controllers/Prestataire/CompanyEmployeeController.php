@@ -350,6 +350,7 @@ class CompanyEmployeeController extends Controller
         abort_unless(in_array($type, CompanyEmployeeDocument::allTypes(), true), 404);
         $validationRules = [
             'document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'mimetypes:application/pdf,image/jpeg,image/png', 'max:10240'],
+            'issued_at' => ['nullable', 'date'],
         ];
 
         if (DocumentExpirationPolicy::requiresExpirationDate(CompanyEmployeeDocument::class, $type)) {
@@ -433,6 +434,8 @@ class CompanyEmployeeController extends Controller
                     'file_name' => $fileName,
                     'file_path' => $path,
                     'mime_type' => $file->getMimeType(),
+                    'issued_at' => $validated['issued_at'] ?? null,
+                    'expires_at' => $validated['expires_at'] ?? null,
                     'uploaded_by' => $prestataire->getKey(),
                     'uploaded_at' => now(),
                     'notes' => $currentVersion === null

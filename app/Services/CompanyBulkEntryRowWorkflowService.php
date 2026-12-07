@@ -8,6 +8,9 @@ use App\Models\CompanyBulkEntryRow;
 use App\Models\CompanyBulkEntryRowHistory;
 use App\Models\CompanyDocument;
 use App\Models\CompanyDocumentVersion;
+use App\Models\CompanyEmployee;
+use App\Models\CompanyMachinery;
+use App\Models\CompanyTooling;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -75,7 +78,6 @@ class CompanyBulkEntryRowWorkflowService
                 && $sourceVersion !== null
                 && (int) $document->company_id === (int) $company->getKey()
                 && $sourceModule === $module
-                && $sourceVersion->is_current
                 && in_array(mb_strtolower(pathinfo($sourceVersion->file_name, PATHINFO_EXTENSION)), ['xls', 'xlsx'], true);
             $validUploadedFileName = $sourceVersion === null
                 && filled($sourceFileName)
@@ -487,6 +489,99 @@ class CompanyBulkEntryRowWorkflowService
             );
 
             return $lockedRow;
+        });
+    }
+
+    public function submitBatchForReview(CompanyBulkEntryBatch $batch, User $author): int
+    {
+        return DB::transaction(function () use ($batch, $author): int {
+            $lockedBatch = CompanyBulkEntryBatch::query()
+                ->lockForUpdate()
+                ->findOrFail($batch->getKey());
+            $rows = $lockedBatch->rows()
+                ->whereIn('status', [
+                    CompanyBulkEntryRow::STATUS_DRAFT,
+                    CompanyBulkEntryRow::STATUS_RETURNED,
+                ])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($rows->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'rows' => 'Aucune ligne en brouillon ou retournée ne peut être soumise.',
+                ]);
+            }
+
+            $errors = [];
+            $field = match ($lockedBatch->module) {
+                CompanyBulkEntryBatch::MODULE_EMPLOYEES => 'cin',
+                CompanyBulkEntryBatch::MODULE_MACHINERY,
+                CompanyBulkEntryBatch::MODULE_TOOLING => 'serial_number',
+                default => throw ValidationException::withMessages([
+                    'batch' => 'Le module du lot est invalide.',
+                ]),
+            };
+            $model = match ($lockedBatch->module) {
+                CompanyBulkEntryBatch::MODULE_EMPLOYEES => CompanyEmployee::class,
+                CompanyBulkEntryBatch::MODULE_MACHINERY => CompanyMachinery::class,
+                CompanyBulkEntryBatch::MODULE_TOOLING => CompanyTooling::class,
+            };
+            $identifiersByRow = [];
+
+            foreach ($rows as $row) {
+                foreach ($this->schema->fieldErrors($lockedBatch->module, $row->data) as $key => $messages) {
+                    $errors['rows.'.$row->getKey().'.'.$key] = $messages;
+                }
+
+                $identifier = mb_strtoupper(trim((string) ($row->data[$field] ?? '')));
+
+                if ($identifier !== '') {
+                    $identifiersByRow[$row->getKey()] = $identifier;
+                }
+            }
+
+            $duplicateRows = [];
+
+            foreach (array_count_values($identifiersByRow) as $identifier => $count) {
+                if ($count > 1) {
+                    foreach ($identifiersByRow as $rowId => $rowIdentifier) {
+                        if ($rowIdentifier === $identifier) {
+                            $duplicateRows[$rowId] = true;
+                        }
+                    }
+                }
+            }
+
+            $uniqueIdentifiers = array_values(array_unique($identifiersByRow));
+            $existingIdentifiers = $uniqueIdentifiers === []
+                ? []
+                : $model::query()
+                    ->where('company_id', $lockedBatch->company_id)
+                    ->whereIn(DB::raw('UPPER(TRIM('.$field.'))'), $uniqueIdentifiers)
+                    ->pluck($field)
+                    ->map(fn (string $identifier): string => mb_strtoupper(trim($identifier)))
+                    ->all();
+            $existingIdentifiers = array_fill_keys($existingIdentifiers, true);
+            $duplicateMessage = $field === 'cin'
+                ? 'Cette CIN est déjà utilisée dans cette entreprise ou dans une autre ligne du lot.'
+                : 'Ce numéro de série est déjà utilisé dans cette entreprise ou dans une autre ligne du lot.';
+
+            foreach ($identifiersByRow as $rowId => $identifier) {
+                if (isset($duplicateRows[$rowId]) || isset($existingIdentifiers[$identifier])) {
+                    $errors['rows.'.$rowId.'.'.$field][] = $duplicateMessage;
+                }
+            }
+
+            if ($errors !== []) {
+                throw ValidationException::withMessages($errors);
+            }
+
+            foreach ($rows as $row) {
+                $this->submitRow($row, $author);
+            }
+
+            return $rows->count();
         });
     }
 

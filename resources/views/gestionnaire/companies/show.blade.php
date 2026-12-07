@@ -6,6 +6,9 @@
     @if (session('status'))
         <div class="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900" role="status">{{ session('status') }}</div>
     @endif
+    @if (session('error'))
+        <div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900" role="alert">{{ session('error') }}</div>
+    @endif
     @if ($errors->any())
         <div class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900" role="alert">
             <ul class="list-inside list-disc space-y-1">
@@ -15,10 +18,25 @@
             </ul>
         </div>
     @endif
-    <div class="mb-6">
-        <p class="text-sm font-medium text-slate-500">Entreprise</p>
-        <h2 class="mt-1 text-2xl font-bold tracking-tight text-slate-900">{{ $company->name }}</h2>
-        <p class="mt-1 text-sm text-slate-600">Prestataire : {{ $company->prestataire?->name ?? '—' }}</p>
+    <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <p class="text-sm font-medium text-slate-500">Entreprise</p>
+            <h2 class="mt-1 text-2xl font-bold tracking-tight text-slate-900">{{ $company->name }}</h2>
+            <p class="mt-1 text-sm text-slate-600">Prestataire : {{ $company->prestataire?->name ?? '—' }}</p>
+        </div>
+        @if (
+            auth()->user()->hasPermission('entreprises.download')
+            && auth()->user()->hasPermission('employees.download')
+            && auth()->user()->hasPermission('machinery.download')
+            && auth()->user()->hasPermission('toolings.download')
+        )
+            <a href="{{ route('gestionnaire.companies.documents.complete-zip', $company) }}" class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700">
+                <svg viewBox="0 0 24 24" fill="none" class="h-4 w-4" aria-hidden="true">
+                    <path d="M12 3.75v11m0 0 4-4m-4 4-4-4M4.75 15.75v3.5h14.5v-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Télécharger le dossier complet (.ZIP)
+            </a>
+        @endif
     </div>
 
     <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -224,7 +242,7 @@
                         @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyDocument::class, $document->type))
                             <div>
                                 <dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’expiration</dt>
-                                <dd class="mt-1 text-sm text-slate-800">{{ $document->expires_at?->format('d/m/Y') ?? '—' }}</dd>
+                                <dd class="mt-1 text-sm text-slate-800">{{ $document->effectiveExpiresAt()?->format('d/m/Y') ?? '—' }}</dd>
                             </div>
                         @endif
                         @if ($document->validated_at)
@@ -272,8 +290,8 @@
                         && auth()->user()->hasPermission($excelListPermission)
                     )
                         <div class="mt-4 border-t border-slate-200 pt-4">
-                            <a href="{{ route('gestionnaire.companies.documents.excel.show', [$company, $document]) }}" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800">
-                                Consulter et gérer la liste Excel
+                            <a href="{{ route('gestionnaire.companies.documents.excel.review.show', [$company, $document]) }}" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-800">
+                                Consulter les données et valider les lignes Excel
                             </a>
                         </div>
                     @endif
@@ -368,6 +386,8 @@
         'resource' => $company,
         'previewRoute' => 'gestionnaire.companies.documents.versions.preview',
         'downloadRoute' => 'gestionnaire.companies.documents.versions.download',
+        'dateUpdateRoute' => 'gestionnaire.companies.documents.versions.dates.update',
+        'canEditDates' => auth()->user()->hasPermission('entreprises.edit'),
         'canDownload' => auth()->user()->hasPermission('entreprises.download'),
     ])
     <script>

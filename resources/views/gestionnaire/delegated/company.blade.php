@@ -13,11 +13,33 @@
             'backLabel' => 'Retour aux entreprises',
         ])
 
-        <header class="rounded-2xl border border-[#d9eee2] bg-[#fffefa] px-5 py-4 shadow-sm sm:px-6">
-            <p class="text-xs font-semibold uppercase tracking-[0.14em] text-[#164f43]">Gestion déléguée</p>
-            <h1 class="mt-1 text-2xl font-bold tracking-tight text-[#123e36] sm:text-3xl">Dossier entreprise</h1>
-            <p class="mt-1 text-sm text-slate-600">Informations, documents et ressources de l’entreprise.</p>
+        <header class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#d9eee2] bg-[#fffefa] px-5 py-4 shadow-sm sm:px-6">
+            <div>
+                <p class="text-xs font-semibold uppercase tracking-[0.14em] text-[#164f43]">Gestion déléguée</p>
+                <h1 class="mt-1 text-2xl font-bold tracking-tight text-[#123e36] sm:text-3xl">Dossier entreprise</h1>
+                <p class="mt-1 text-sm text-slate-600">Informations, documents et ressources de l’entreprise.</p>
+            </div>
+            @if (
+                auth()->user()->hasPermission('entreprises.download')
+                && auth()->user()->hasPermission('employees.download')
+                && auth()->user()->hasPermission('machinery.download')
+                && auth()->user()->hasPermission('toolings.download')
+            )
+                <a href="{{ route('gestionnaire.delegated.companies.documents.complete-zip', [$prestataire, $company]) }}" class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#164f43] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#123e36] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164f43]">
+                    <svg viewBox="0 0 24 24" fill="none" class="h-4 w-4" aria-hidden="true">
+                        <path d="M12 3.75v11m0 0 4-4m-4 4-4-4M4.75 15.75v3.5h14.5v-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    Télécharger le dossier complet (.ZIP)
+                </a>
+            @endif
         </header>
+
+        @if (session('status'))
+            <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900" role="status">{{ session('status') }}</div>
+        @endif
+        @if (session('error'))
+            <div class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900" role="alert">{{ session('error') }}</div>
+        @endif
 
         @if ($errors->any())
             <div role="alert" class="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">

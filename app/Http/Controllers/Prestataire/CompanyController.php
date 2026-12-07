@@ -12,6 +12,7 @@ use App\Models\CompanyBulkEntryRow;
 use App\Models\CompanyDocument;
 use App\Models\CompanyDocumentVersion;
 use App\Models\User;
+use App\Services\CompanyBulkEntryDocumentWorkflowService;
 use App\Services\CompanyListImportService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -133,6 +134,7 @@ class CompanyController extends Controller
                         ->where('type', CompanyDocument::TYPE_LISTE_PERSONNEL))
                     ->orWhereNull('source_document_id');
             })
+            ->with('sourceDocumentVersion:id,file_name')
             ->withCount([
                 'rows as active_rows_count' => fn (Builder $query) => $query
                     ->where('status', '!=', CompanyBulkEntryRow::STATUS_REMOVED),
@@ -140,7 +142,30 @@ class CompanyController extends Controller
                     ->where('status', CompanyBulkEntryRow::STATUS_APPROVED),
             ])
             ->orderByDesc('updated_at')
-            ->get();
+            ->get()
+            ->reject(fn (CompanyBulkEntryBatch $batch): bool => $batch->source_document_version_id !== null
+                && $batch->source_file_name === $batch->sourceDocumentVersion?->file_name)
+            ->values();
+        $documentVersionIds = $company->documents
+            ->flatMap(fn (CompanyDocument $document) => $document->versions->modelKeys())
+            ->all();
+        $bulkEntryBatchesByVersion = $documentVersionIds === []
+            ? collect()
+            : $company->bulkEntryBatches()
+                ->whereIn('source_document_version_id', $documentVersionIds)
+                ->whereHas('sourceDocumentVersion', fn (Builder $versionQuery) => $versionQuery
+                    ->whereColumn(
+                        'company_document_versions.file_name',
+                        'company_bulk_entry_batches.source_file_name',
+                    ))
+                ->with('sourceDocumentVersion:id,company_document_id,version,file_name,is_current')
+                ->withCount([
+                    'rows as active_rows_count' => fn (Builder $query) => $query
+                        ->where('status', '!=', CompanyBulkEntryRow::STATUS_REMOVED),
+                ])
+                ->orderByDesc('id')
+                ->get()
+                ->keyBy('source_document_version_id');
         $documentsByType = $company->documents->keyBy('type');
         $documentsForDisplay = collect(CompanyDocument::allTypes())
             ->map(fn (string $type): CompanyDocument => $documentsByType->get($type)
@@ -163,6 +188,7 @@ class CompanyController extends Controller
             'documentsForDisplay' => $documentsForDisplay,
             'excelDataDocumentIds' => $excelDataDocumentIds,
             'employeeBulkBatches' => $employeeBulkBatches,
+            'bulkEntryBatchesByVersion' => $bulkEntryBatchesByVersion,
         ]);
     }
 
@@ -305,6 +331,7 @@ class CompanyController extends Controller
         Company $company,
         string $documentType,
         CompanyListImportService $importService,
+        CompanyBulkEntryDocumentWorkflowService $bulkEntryWorkflow,
     ): RedirectResponse {
         $company = $this->ownedCompany($request, $company);
         abort_unless(in_array($documentType, CompanyDocument::allTypes(), true), 404);
@@ -329,6 +356,7 @@ class CompanyController extends Controller
         $documentRules[] = 'max:10240';
         $validationRules = [
             'document' => $documentRules,
+            'issued_at' => ['nullable', 'date'],
         ];
 
         if (DocumentExpirationPolicy::requiresExpirationDate(CompanyDocument::class, $documentType)) {
@@ -366,7 +394,7 @@ class CompanyController extends Controller
         }
 
         $prestataire = $this->currentPrestataire($request);
-        [$document, $fromStatus] = DB::transaction(function () use ($company, $documentType, $file, $fileName, $path, $validated, $prestataire): array {
+        [$document, $fromStatus, $version] = DB::transaction(function () use ($company, $documentType, $file, $fileName, $path, $validated, $prestataire): array {
             $lockedCompany = Company::query()
                 ->whereKey($company->getKey())
                 ->lockForUpdate()
@@ -411,11 +439,13 @@ class CompanyController extends Controller
             }
 
             $versionNumber = ($document->versions()->max('version') ?? 0) + 1;
-            $document->versions()->create([
+            $version = $document->versions()->create([
                 'version' => $versionNumber,
                 'file_name' => $fileName,
                 'file_path' => $path,
                 'mime_type' => $file->getMimeType(),
+                'issued_at' => $validated['issued_at'] ?? null,
+                'expires_at' => $validated['expires_at'] ?? null,
                 'uploaded_by' => $prestataire->id,
                 'uploaded_at' => now(),
                 'notes' => 'Téléversement initial ou remplacement du document.',
@@ -424,7 +454,7 @@ class CompanyController extends Controller
 
             DocumentWorkflowStatus::synchronize($lockedCompany);
 
-            return [$document, $fromStatus];
+            return [$document, $fromStatus, $version];
         });
 
         $company->reviewHistory()->create([
@@ -437,8 +467,20 @@ class CompanyController extends Controller
         ]);
 
         if ($isSpreadsheetImport) {
-            return to_route('prestataire.companies.documents.import-preview', [$company, $document])
-                ->with('status', 'La liste Excel a été déposée. Vérifiez les données avant de confirmer l’importation.');
+            $result = $bulkEntryWorkflow->createOrRetrieveDraft($company, $document, $version, $prestataire);
+
+            $response = to_route('prestataire.companies.documents.excel.show', [
+                $company,
+                $document,
+                $version,
+                $result['batch'],
+            ])->with('status', 'La liste Excel a été déposée et préparée dans un brouillon. Vous pouvez vérifier et modifier ses lignes.');
+
+            if ($result['warning'] !== null) {
+                $response->with('excel-import-warning', $result['warning']);
+            }
+
+            return $response;
         }
 
         return to_route('prestataire.companies.show', $company)

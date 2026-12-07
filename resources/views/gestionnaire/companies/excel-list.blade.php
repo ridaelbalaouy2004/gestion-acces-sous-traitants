@@ -1,6 +1,6 @@
 @extends('layouts.authenticated')
 
-@section('pageTitle', 'Gestion de la liste Excel')
+@section('pageTitle', 'Revue Gestionnaire de la liste Excel')
 
 @section('content')
     @php
@@ -58,6 +58,9 @@
             <div>
                 <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Fichier Excel</p>
                 <p class="mt-1 break-all text-sm text-slate-800">{{ $document->file_name ?: 'Aucun fichier' }}</p>
+                @if ($document->currentVersion)
+                    <p class="mt-1 text-xs text-slate-500">Version {{ $document->currentVersion->version }}</p>
+                @endif
             </div>
             <div>
                 <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Statut du document</p>
@@ -94,7 +97,20 @@
                                 $legacy = $entry['source'] === 'legacy';
                             @endphp
                             <tr class="align-top">
-                                <td class="whitespace-nowrap px-3 py-3 font-semibold text-slate-700">{{ $entry['line_number'] }}</td>
+                                <td class="whitespace-nowrap px-3 py-3 font-semibold text-slate-700">
+                                    {{ $entry['line_number'] }}
+                                    @if (filled($entry['source_file_name']))
+                                        <p class="mt-1 max-w-48 whitespace-normal text-xs font-normal text-slate-500">
+                                            {{ $entry['source_file_name'] }}
+                                            @if ($entry['source_version'])
+                                                · version {{ $entry['source_version'] }}
+                                            @endif
+                                        </p>
+                                        @if ($canDownload && $entry['source_version_id'])
+                                            <a href="{{ route('gestionnaire.companies.documents.versions.download', [$company, $document, $entry['source_version_id']]) }}" class="mt-1 inline-block text-xs font-semibold text-blue-700 hover:text-blue-900">Télécharger cette version</a>
+                                        @endif
+                                    @endif
+                                </td>
                                 @foreach ($definitions as $field => $definition)
                                     <td class="max-w-64 px-3 py-3 text-slate-700">
                                         <span class="break-words">{{ filled($entry['data'][$field] ?? null) ? $entry['data'][$field] : '—' }}</span>
@@ -112,8 +128,8 @@
                                             <details class="w-full">
                                                 <summary class="cursor-pointer text-sm font-semibold text-blue-700 hover:text-blue-900">Modifier</summary>
                                                 <form method="POST" action="{{ $legacy
-                                                    ? route('gestionnaire.companies.documents.excel.legacy.update', [$company, $document, $entry['id']])
-                                                    : route('gestionnaire.companies.documents.excel.rows.update', [$company, $document, $entry['batch_id'], $entry['id']]) }}" class="mt-2 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                                                    ? route('gestionnaire.companies.documents.excel.review.legacy.update', [$company, $document, $entry['id']])
+                                                    : route('gestionnaire.companies.documents.excel.review.rows.update', [$company, $document, $entry['batch_id'], $entry['id']]) }}" class="mt-2 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
                                                     @csrf
                                                     @method('PUT')
                                                     @foreach ($definitions as $field => $definition)
@@ -134,13 +150,13 @@
                                         @endif
 
                                         @if ($canApprove && ! $legacy && $status === 'pending')
-                                            <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.rows.approve', [$company, $document, $entry['batch_id'], $entry['id']]) }}">
+                                            <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.review.rows.approve', [$company, $document, $entry['batch_id'], $entry['id']]) }}">
                                                 @csrf
                                                 <button type="submit" class="text-sm font-semibold text-emerald-700 hover:text-emerald-900">Approuver la ligne</button>
                                             </form>
                                         @endif
                                         @if ($canReturn && ! $legacy && $status === 'pending')
-                                            <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.rows.return', [$company, $document, $entry['batch_id'], $entry['id']]) }}" class="flex flex-col gap-2">
+                                            <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.review.rows.return', [$company, $document, $entry['batch_id'], $entry['id']]) }}" class="flex flex-col gap-2">
                                                 @csrf
                                                 <label for="reason-{{ $entry['source'] }}-{{ $entry['id'] }}" class="sr-only">Motif obligatoire du retour</label>
                                                 <textarea id="reason-{{ $entry['source'] }}-{{ $entry['id'] }}" name="reason" required maxlength="5000" rows="2" placeholder="Motif obligatoire du retour" class="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs text-slate-900"></textarea>
@@ -149,13 +165,13 @@
                                         @endif
 
                                         @if ($canEdit && $legacy)
-                                            <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.legacy.remove', [$company, $document, $entry['id']]) }}" data-confirm="Retirer cette ligne uniquement de la liste Excel ? La fiche métier et son historique seront conservés.">
+                                            <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.review.legacy.remove', [$company, $document, $entry['id']]) }}" data-confirm="Retirer cette ligne uniquement de la liste Excel ? La fiche métier et son historique seront conservés.">
                                                 @csrf
                                                 @method('DELETE')
                                                 <button type="submit" class="text-sm font-semibold text-red-700 hover:text-red-900">Retirer de cette liste</button>
                                             </form>
                                         @elseif ($canEdit && ! $legacy && in_array($status, ['draft', 'pending', 'returned'], true))
-                                            <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.rows.remove', [$company, $document, $entry['batch_id'], $entry['id']]) }}" data-confirm="Retirer cette ligne de la revue ? Son historique sera conservé.">
+                                            <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.review.rows.remove', [$company, $document, $entry['batch_id'], $entry['id']]) }}" data-confirm="Retirer cette ligne de la revue ? Son historique sera conservé.">
                                                 @csrf
                                                 @method('DELETE')
                                                 <button type="submit" class="text-sm font-semibold text-red-700 hover:text-red-900">Retirer de la revue</button>
@@ -200,7 +216,7 @@
             <details class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                 <summary class="cursor-pointer font-semibold text-slate-900">Ajouter une ligne à la revue</summary>
                 <p class="mt-2 text-sm text-slate-600">La nouvelle ligne sera créée en attente de revue. Le statut du document ne change pas.</p>
-                <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.rows.add', [$company, $document]) }}" class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.review.rows.add', [$company, $document]) }}" class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     @csrf
                     @foreach ($definitions as $field => $definition)
                         <label class="block text-xs font-semibold text-slate-600">

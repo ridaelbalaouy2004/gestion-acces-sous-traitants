@@ -174,11 +174,11 @@
                         </div>
                         @include('shared.company-machinery.status', ['status' => $document->status])
                     </div>
-                    @if ($document->issued_at || (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->expires_at))
+                    @if ($document->effectiveIssuedAt() || (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->effectiveExpiresAt()))
                         <p class="mt-3 text-sm text-slate-600">
-                            @if ($document->issued_at)Émis le {{ $document->issued_at->format('d/m/Y') }}@endif
-                            @if ($document->issued_at && \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->expires_at) · @endif
-                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->expires_at)Expire le {{ $document->expires_at->format('d/m/Y') }}@endif
+                            @if ($document->effectiveIssuedAt())Émis le {{ $document->effectiveIssuedAt()->format('d/m/Y') }}@endif
+                            @if ($document->effectiveIssuedAt() && \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->effectiveExpiresAt()) · @endif
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->effectiveExpiresAt())Expire le {{ $document->effectiveExpiresAt()->format('d/m/Y') }}@endif
                         </p>
                     @endif
                     @if ($document->rejection_reason)
@@ -244,6 +244,8 @@
             'resource' => $machinery,
             'previewRoute' => 'gestionnaire.machinery.documents.versions.preview',
             'downloadRoute' => 'gestionnaire.machinery.documents.versions.download',
+            'dateUpdateRoute' => 'gestionnaire.machinery.documents.versions.dates.update',
+            'canEditDates' => auth()->user()->hasPermission('machinery.update'),
             'canDownload' => auth()->user()->hasPermission('machinery.download'),
         ])
     </section>

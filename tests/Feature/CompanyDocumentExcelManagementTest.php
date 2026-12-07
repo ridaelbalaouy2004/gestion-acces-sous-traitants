@@ -63,7 +63,7 @@ class CompanyDocumentExcelManagementTest extends TestCase
         $this->actingAs($manager)
             ->get(route('gestionnaire.companies.show', $company))
             ->assertOk()
-            ->assertSee('Consulter et gérer la liste Excel')
+            ->assertSee('Consulter les données et valider les lignes Excel')
             ->assertDontSee('Contenu de la liste du personnel')
             ->assertDontSee('CIN-001');
 
@@ -212,7 +212,7 @@ class CompanyDocumentExcelManagementTest extends TestCase
             ->assertNotFound();
         $this->get(route('gestionnaire.companies.show', $company))
             ->assertOk()
-            ->assertDontSee('Consulter et gérer la liste Excel');
+            ->assertDontSee('Consulter les données et valider les lignes Excel');
     }
 
     public function test_manager_can_add_a_tooling_review_row_without_importing_or_validating_the_document(): void

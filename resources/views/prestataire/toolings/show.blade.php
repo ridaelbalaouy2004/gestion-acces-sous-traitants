@@ -95,11 +95,11 @@
                         </div>
                         @include('shared.company-toolings.status', ['status' => $document->status])
                     </div>
-                    @if ($document->issued_at || (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type) && $document->expires_at))
+                    @if ($document->effectiveIssuedAt() || (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type) && $document->effectiveExpiresAt()))
                         <p class="mt-3 text-sm text-slate-600">
-                            @if ($document->issued_at)Émis le {{ $document->issued_at->format('d/m/Y') }}@endif
-                            @if ($document->issued_at && \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type) && $document->expires_at) · @endif
-                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type) && $document->expires_at)Expire le {{ $document->expires_at->format('d/m/Y') }}@endif
+                            @if ($document->effectiveIssuedAt())Émis le {{ $document->effectiveIssuedAt()->format('d/m/Y') }}@endif
+                            @if ($document->effectiveIssuedAt() && \App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type) && $document->effectiveExpiresAt()) · @endif
+                            @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type) && $document->effectiveExpiresAt())Expire le {{ $document->effectiveExpiresAt()->format('d/m/Y') }}@endif
                         </p>
                     @endif
                     @include('shared.document-rejection-reason', ['document' => $document])
@@ -115,7 +115,7 @@
                             </button>
                         </form>
                     @endif
-                    <form method="POST" action="{{ $document->file_path ? route('prestataire.toolings.documents.replace', [$tooling, $document]) : route('prestataire.toolings.documents.store', [$tooling, $document->type]) }}" enctype="multipart/form-data" class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                    <form method="POST" action="{{ $document->file_path ? route('prestataire.toolings.documents.replace', [$tooling, $document]) : route('prestataire.toolings.documents.store', [$tooling, $document->type]) }}" enctype="multipart/form-data" data-document-upload-form data-document-id="{{ $document->getKey() }}" class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                         @csrf
                         @if ($document->file_path)
                             @method('PUT')
@@ -133,18 +133,29 @@
                                 <p class="mt-1 text-xs text-slate-500">PDF, JPG ou PNG · 10 Mo maximum.</p>
                             </div>
                             <div>
-                                <label for="issued-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’émission</label>
-                                <input id="issued-{{ $document->id }}" name="issued_at" type="date" value="{{ old('issued_at', $document->issued_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                <label for="issued-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’émission du fichier téléversé</label>
+                                <input id="issued-{{ $document->id }}" name="issued_at" type="date" value="{{ old('issued_at', $document->effectiveIssuedAt()?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                             </div>
                             @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type))
                                 <div>
-                                    <label for="expires-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration</label>
-                                    <input id="expires-{{ $document->id }}" name="expires_at" type="date" value="{{ old('expires_at', $document->expires_at?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                    <label for="expires-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration du fichier téléversé</label>
+                                    <input id="expires-{{ $document->id }}" name="expires_at" type="date" value="{{ old('expires_at', $document->effectiveExpiresAt()?->format('Y-m-d')) }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
                                 </div>
                             @endif
                         </div>
+                        @if ($document->file_path)
+                            <p class="text-xs text-slate-600">Ce formulaire téléverse ou remplace un fichier. Pour modifier les dates de la version actuelle sans fichier, utilisez « Modifier les dates » ci-dessous.</p>
+                        @endif
                         <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100">Enregistrer le document</button>
                     </form>
+                    @php($dateEditableVersion = $document->versions->firstWhere('is_current', true))
+                    @include('shared.current-document-version-date-editor', [
+                        'resource' => $tooling,
+                        'document' => $document,
+                        'version' => $dateEditableVersion,
+                        'dateUpdateRoute' => 'prestataire.toolings.documents.versions.dates.update',
+                        'canEditDates' => true,
+                    ])
                     @error('document')<p class="mt-2 text-sm text-red-700">{{ $message }}</p>@enderror
                     @error('issued_at')<p class="mt-2 text-sm text-red-700">{{ $message }}</p>@enderror
                     @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyToolingDocument::class, $document->type))
@@ -201,7 +212,10 @@
             'resource' => $tooling,
             'previewRoute' => 'prestataire.toolings.documents.versions.preview',
             'downloadRoute' => 'prestataire.toolings.documents.versions.download',
+            'dateUpdateRoute' => 'prestataire.toolings.documents.versions.dates.update',
+            'canEditDates' => true,
             'canDownload' => true,
+            'inlineCurrentVersionEditor' => true,
         ])
     </section>
 @endsection

@@ -183,12 +183,12 @@ class CompanyEmployee extends Model
             $reasons[] = $statusProblem;
         }
 
-        if (
-            DocumentExpirationPolicy::requiresExpirationDate(CompanyEmployeeDocument::class, $document->type)
-            && $document->expires_at !== null
-            && $document->expires_at->lt(today())
-        ) {
-            $reasons[] = 'date d’expiration dépassée';
+        if (DocumentExpirationPolicy::requiresExpirationDate(CompanyEmployeeDocument::class, $document->type)) {
+            $expiresAt = $document->effectiveExpiresAt();
+
+            if ($expiresAt !== null && $expiresAt->lt(today())) {
+                $reasons[] = 'date d’expiration dépassée';
+            }
         }
 
         return $reasons;

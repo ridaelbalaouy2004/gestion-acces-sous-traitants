@@ -60,6 +60,8 @@ class CompanyDocumentExcelController extends Controller
         $rows->withQueryString();
         $permissions = $this->permissionsForModule($module);
 
+        $document->setRelation('currentVersion', $document->currentVersionData());
+
         return $this->page('gestionnaire.companies.excel-list', [
             'company' => $company,
             'document' => $document,
@@ -103,7 +105,7 @@ class CompanyDocumentExcelController extends Controller
             $rowWorkflow->submitRow($row, $manager);
         }
 
-        return $this->showRedirect($company, $document)
+        return $this->showRedirect($request, $company, $document)
             ->with('status', 'La ligne a été ajoutée à la revue sans valider le document ni la ligne.');
     }
 
@@ -131,7 +133,7 @@ class CompanyDocumentExcelController extends Controller
         $data = $request->validate($rules)['data'];
         $rowWorkflow->updatePendingRow($row, $manager, $data);
 
-        return $this->showRedirect($company, $document)
+        return $this->showRedirect($request, $company, $document)
             ->with('status', 'La ligne a été modifiée; son statut et son historique de validation sont conservés.');
     }
 
@@ -152,7 +154,7 @@ class CompanyDocumentExcelController extends Controller
         $row = $batch->rows()->whereKey($rowId)->firstOrFail();
         $rowWorkflow->removeReviewRow($row, $manager);
 
-        return $this->showRedirect($company, $document)
+        return $this->showRedirect($request, $company, $document)
             ->with('status', 'La ligne a été retirée avec conservation de son historique.');
     }
 
@@ -173,7 +175,7 @@ class CompanyDocumentExcelController extends Controller
         $row = $batch->rows()->whereKey($rowId)->firstOrFail();
         $approvalService->approve($row, $manager);
 
-        return $this->showRedirect($company, $document)
+        return $this->showRedirect($request, $company, $document)
             ->with('status', 'La ligne a été approuvée indépendamment du document.');
     }
 
@@ -197,7 +199,7 @@ class CompanyDocumentExcelController extends Controller
         ]);
         $rowWorkflow->returnRow($row, $manager, $validated['reason']);
 
-        return $this->showRedirect($company, $document)
+        return $this->showRedirect($request, $company, $document)
             ->with('status', 'La ligne a été retournée avec son motif, sans modifier le statut du document.');
     }
 
@@ -216,7 +218,7 @@ class CompanyDocumentExcelController extends Controller
         $data = $request->validate(['data' => ['required', 'array']])['data'];
         $importService->updateImportedRecord($company, $document, $recordId, $manager, $data);
 
-        return $this->showRedirect($company, $document)
+        return $this->showRedirect($request, $company, $document)
             ->with('status', 'Les informations ont été modifiées et leur historique est conservé.');
     }
 
@@ -234,7 +236,7 @@ class CompanyDocumentExcelController extends Controller
         $this->authorizeModule($manager, $module, 'edit');
         $importService->removeImportedRecord($company, $document, $recordId, $manager);
 
-        return $this->showRedirect($company, $document)
+        return $this->showRedirect($request, $company, $document)
             ->with('status', 'La ligne a été retirée de cette liste Excel; la fiche métier et son historique sont conservés.');
     }
 
@@ -264,6 +266,9 @@ class CompanyDocumentExcelController extends Controller
                 'id' => (int) $record->getKey(),
                 'batch_id' => null,
                 'line_number' => (int) ($importHistory?->metadata['excel_row'] ?? $record->getKey()),
+                'source_file_name' => null,
+                'source_version' => null,
+                'source_version_id' => null,
                 'data' => $data,
                 'status' => $record->status,
                 'return_reason' => $record->rejection_reason,
@@ -287,6 +292,7 @@ class CompanyDocumentExcelController extends Controller
                         ->where('company_document_id', $document->getKey()));
             })
             ->with([
+                'sourceDocumentVersion:id,company_document_id,version,file_name',
                 'rows' => fn ($query) => $query
                     ->where('status', '!=', CompanyBulkEntryRow::STATUS_REMOVED)
                     ->with('history.user:id,name')
@@ -301,6 +307,9 @@ class CompanyDocumentExcelController extends Controller
                 'id' => (int) $row->getKey(),
                 'batch_id' => (int) $batch->getKey(),
                 'line_number' => $row->source_row_number ?: $row->getKey(),
+                'source_file_name' => $batch->source_file_name,
+                'source_version' => $batch->sourceDocumentVersion?->version,
+                'source_version_id' => $batch->sourceDocumentVersion?->getKey(),
                 'data' => $row->data,
                 'status' => $row->status,
                 'return_reason' => $row->return_reason,
@@ -405,9 +414,13 @@ class CompanyDocumentExcelController extends Controller
         };
     }
 
-    private function showRedirect(Company $company, CompanyDocument $document): RedirectResponse
+    private function showRedirect(Request $request, Company $company, CompanyDocument $document): RedirectResponse
     {
-        return to_route('gestionnaire.companies.documents.excel.show', [$company, $document]);
+        $route = $request->routeIs('gestionnaire.companies.documents.excel.review.*')
+            ? 'gestionnaire.companies.documents.excel.review.show'
+            : 'gestionnaire.companies.documents.excel.show';
+
+        return to_route($route, [$company, $document]);
     }
 
     /**
