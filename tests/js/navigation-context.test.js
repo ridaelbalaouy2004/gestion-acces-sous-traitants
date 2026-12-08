@@ -39,8 +39,27 @@ function fakeElement(tagName, { attributes = {}, parentElement = null, top = 0 }
     };
 }
 
-function fakeEnvironment({ href, storage = new FakeStorage(), elements = [], scrollX = 0, scrollY = 0 }) {
+function fakeEnvironment({
+    href,
+    storage = new FakeStorage(),
+    elements = [],
+    scrollX = 0,
+    scrollY = 0,
+    navigationType = null,
+}) {
     const listeners = {};
+    const scrollCalls = [];
+    const scrollRestorationChanges = [];
+    const history = { scrollRestoration: 'auto' };
+    Object.defineProperty(history, 'scrollRestoration', {
+        get() {
+            return this.currentScrollRestoration ?? 'auto';
+        },
+        set(value) {
+            this.currentScrollRestoration = value;
+            scrollRestorationChanges.push(value);
+        },
+    });
     const document = {
         body: fakeElement('BODY'),
         elements,
@@ -56,6 +75,12 @@ function fakeEnvironment({ href, storage = new FakeStorage(), elements = [], scr
         location: { href },
         scrollX,
         scrollY,
+        history,
+        performance: {
+            getEntriesByType() {
+                return navigationType === null ? [] : [{ type: navigationType }];
+            },
+        },
         sessionStorage: storage,
         listeners: {},
         addEventListener(type, callback) {
@@ -65,15 +90,16 @@ function fakeEnvironment({ href, storage = new FakeStorage(), elements = [], scr
             callback();
         },
         scrollTo(x, y) {
+            scrollCalls.push([x, y]);
             this.scrollX = x;
             this.scrollY = y;
         },
     };
 
-    return { document, listeners, storage, window };
+    return { document, listeners, scrollCalls, scrollRestorationChanges, storage, window };
 }
 
-test('restores open sections and the scroll anchor after a same-page mutation redirect', () => {
+test('restores open sections and the exact scroll position after a same-page mutation redirect', () => {
     const href = 'http://localhost/resources?search=teams&page=2';
     const source = fakeEnvironment({ href, scrollX: 40, scrollY: 500 });
     const sourceSection = fakeElement('DETAILS', {
@@ -106,8 +132,95 @@ test('restores open sections and the scroll anchor after a same-page mutation re
 
     assert.equal(destinationSection.open, true);
     assert.equal(destination.window.scrollX, 40);
-    assert.equal(destination.window.scrollY, 200);
+    assert.equal(destination.window.scrollY, 500);
     assert.equal(destination.storage.getItem('app:navigation-context'), null);
+});
+
+test('saves and restores a nonzero scroll position after a page refresh', () => {
+    const href = 'http://localhost/resources?search=teams&page=2';
+    const source = fakeEnvironment({ href });
+
+    initializeNavigationContext(source.window, source.document);
+    source.window.scrollX = 35;
+    source.window.scrollY = 315;
+    source.window.listeners.pagehide();
+
+    const destination = fakeEnvironment({
+        href,
+        storage: source.storage,
+        navigationType: 'reload',
+    });
+
+    initializeNavigationContext(destination.window, destination.document);
+    destination.window.listeners.pageshow();
+
+    assert.equal(destination.window.history.scrollRestoration, 'auto');
+    assert.equal(destination.window.scrollX, 35);
+    assert.equal(destination.window.scrollY, 315);
+    assert.deepEqual(destination.scrollRestorationChanges, ['manual', 'auto']);
+});
+
+test('restores a saved scroll position of zero after a page refresh', () => {
+    const href = 'http://localhost/resources';
+    const source = fakeEnvironment({ href, scrollY: 240 });
+
+    initializeNavigationContext(source.window, source.document);
+    source.window.scrollY = 0;
+    source.window.listeners.pagehide();
+
+    const destination = fakeEnvironment({
+        href,
+        storage: source.storage,
+        scrollY: 240,
+        navigationType: 'reload',
+    });
+
+    initializeNavigationContext(destination.window, destination.document);
+    destination.window.listeners.pageshow();
+
+    assert.equal(destination.window.scrollY, 0);
+    assert.deepEqual(destination.scrollCalls, [[0, 0]]);
+});
+
+test('does not scroll when the browser already restored the saved position', () => {
+    const href = 'http://localhost/resources';
+    const source = fakeEnvironment({ href, scrollY: 315 });
+
+    initializeNavigationContext(source.window, source.document);
+    source.window.listeners.pagehide();
+
+    const destination = fakeEnvironment({
+        href,
+        storage: source.storage,
+        scrollY: 315,
+        navigationType: 'reload',
+    });
+
+    initializeNavigationContext(destination.window, destination.document);
+    destination.window.listeners.pageshow();
+
+    assert.deepEqual(destination.scrollCalls, []);
+});
+
+test('keeps native scroll restoration for browser history navigation', () => {
+    const href = 'http://localhost/resources';
+    const source = fakeEnvironment({ href, scrollY: 315 });
+
+    initializeNavigationContext(source.window, source.document);
+    source.window.listeners.pagehide();
+
+    const destination = fakeEnvironment({
+        href,
+        storage: source.storage,
+        scrollY: 315,
+        navigationType: 'back_forward',
+    });
+
+    initializeNavigationContext(destination.window, destination.document);
+    destination.window.listeners.pageshow();
+
+    assert.equal(destination.window.history.scrollRestoration, 'auto');
+    assert.deepEqual(destination.scrollCalls, []);
 });
 
 test('falls back to the saved scroll position when the submitted element no longer exists', () => {
@@ -162,7 +275,7 @@ test('does not save context for cancelled, read-only, excluded, or external form
     assert.equal(environment.storage.getItem('app:navigation-context'), null);
 });
 
-test('discards pending context when the destination page differs', () => {
+test('restores the saved position after a same-origin form redirects to another route', () => {
     const source = fakeEnvironment({ href: 'http://localhost/resources', scrollY: 500 });
     const form = fakeElement('FORM');
     form.method = 'POST';
@@ -179,6 +292,6 @@ test('discards pending context when the destination page differs', () => {
     initializeNavigationContext(destination.window, destination.document);
     destination.window.listeners.pageshow();
 
-    assert.equal(destination.window.scrollY, 0);
+    assert.equal(destination.window.scrollY, 500);
     assert.equal(destination.storage.getItem('app:navigation-context'), null);
 });

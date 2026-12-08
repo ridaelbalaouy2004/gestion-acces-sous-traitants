@@ -35,6 +35,7 @@ class AuthenticationRbacTest extends TestCase
             ->assertSee($user->name)
             ->assertSee('Prestataire')
             ->assertSee('aria-current="page"', false)
+            ->assertSee('type="module"', false)
             ->assertSee('Mes entreprises')
             ->assertSee('Mon équipe')
             ->assertDontSee('Mes documents')
@@ -57,6 +58,7 @@ class AuthenticationRbacTest extends TestCase
             ->assertOk()
             ->assertSee($user->name)
             ->assertSee('Gestionnaire')
+            ->assertSee('type="module"', false)
             ->assertSee('Gestion des équipes')
             ->assertDontSee('Documents en attente')
             ->assertDontSee('Mon équipe de sécurité');

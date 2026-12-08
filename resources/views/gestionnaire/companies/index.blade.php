@@ -11,7 +11,7 @@
     </div>
 
     <section class="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <form method="GET" action="{{ route('gestionnaire.companies.index') }}" class="grid gap-3 md:grid-cols-4">
+        <form method="GET" action="{{ route('gestionnaire.companies.index') }}" class="grid gap-3 md:grid-cols-6">
             <div class="md:col-span-2">
                 <label for="company-search" class="mb-1.5 block text-sm font-medium text-slate-700">Recherche</label>
                 <input id="company-search" name="search" type="search" value="{{ $filters['search'] ?? '' }}" class="form-control filter-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" placeholder="Nom ou prestataire">
@@ -34,7 +34,15 @@
                     @endforeach
                 </select>
             </div>
-            <div class="flex flex-wrap items-center gap-2 md:col-span-4">
+            <div>
+                <label for="company-contract-start-date" class="mb-1.5 block text-sm font-medium text-slate-700">De</label>
+                <input id="company-contract-start-date" name="contract_start_date" type="date" value="{{ $filters['contract_start_date'] ?? '' }}" class="form-control filter-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm">
+            </div>
+            <div>
+                <label for="company-contract-end-date" class="mb-1.5 block text-sm font-medium text-slate-700">À</label>
+                <input id="company-contract-end-date" name="contract_end_date" type="date" value="{{ $filters['contract_end_date'] ?? '' }}" class="form-control filter-control min-h-10 w-full rounded-xl border border-slate-300 px-3 text-sm">
+            </div>
+            <div class="flex flex-wrap items-center gap-2 md:col-span-6">
                 <button type="submit" class="filter-action inline-flex min-h-10 items-center justify-center rounded-xl px-3 py-2 text-sm font-semibold text-white">
                     Filtrer
                 </button>
@@ -57,6 +65,8 @@
                     <tr>
                         <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Entreprise</th>
                         <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Prestataire</th>
+                        <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Période du contrat</th>
+                        <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Activité de l’entreprise</th>
                         <th class="px-5 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Statut</th>
                         <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Actions</th>
                     </tr>
@@ -77,6 +87,11 @@
                                 </span>
                             </td>
                             <td class="px-5 py-4 text-sm text-slate-700">{{ $company->prestataire?->name ?? '—' }}</td>
+                            <td class="px-5 py-4 text-sm text-slate-700">
+                                <span class="block">Début : {{ $company->contract_start_date?->format('d/m/Y') ?? 'non renseigné' }}</span>
+                                <span class="mt-1 block">Fin : {{ $company->contract_end_date?->format('d/m/Y') ?? 'non renseignée' }}</span>
+                            </td>
+                            <td class="px-5 py-4 text-sm text-slate-700">{{ $company->activity ?: 'Non renseignée' }}</td>
                             <td class="px-5 py-4 text-sm">
                                 @switch($company->status)
                                     @case('pending') <span class="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">En attente</span> @break

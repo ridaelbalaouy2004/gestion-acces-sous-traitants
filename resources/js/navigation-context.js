@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'app:navigation-context';
+const SCROLL_POSITION_STORAGE_PREFIX = 'app:scroll-position:';
 const MAX_CONTEXT_AGE = 30 * 60 * 1000;
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -18,11 +19,36 @@ function pageKey(location) {
     return hash(`${url.pathname}${url.search}`);
 }
 
-function keyedElements(rootDocument) {
-    const elements = Array.from(rootDocument.querySelectorAll('details, [id], [data-navigation-key]'));
-    const details = elements.filter((element) => element.tagName === 'DETAILS');
+function scrollPositionStorageKey(location) {
+    return `${SCROLL_POSITION_STORAGE_PREFIX}${pageKey(location)}`;
+}
 
-    return elements.map((element) => {
+function navigationType(rootWindow) {
+    const navigationEntry = rootWindow.performance?.getEntriesByType?.('navigation')?.[0];
+
+    if (navigationEntry?.type) {
+        return navigationEntry.type;
+    }
+
+    return rootWindow.performance?.navigation?.type === 1 ? 'reload' : null;
+}
+
+function setManualScrollRestoration(rootWindow) {
+    if (rootWindow.history && rootWindow.history.scrollRestoration !== undefined) {
+        rootWindow.history.scrollRestoration = 'manual';
+    }
+}
+
+function restoreNativeScrollRestoration(rootWindow) {
+    if (rootWindow.history?.scrollRestoration === 'manual') {
+        rootWindow.history.scrollRestoration = 'auto';
+    }
+}
+
+function keyedDetails(rootDocument) {
+    const details = Array.from(rootDocument.querySelectorAll('details'));
+
+    return details.map((element, index) => {
         const customKey = element.getAttribute('data-navigation-key');
         const id = element.getAttribute('id');
 
@@ -34,10 +60,6 @@ function keyedElements(rootDocument) {
             return { element, key: `id:${hash(id)}` };
         }
 
-        if (element.tagName !== 'DETAILS') {
-            return null;
-        }
-
         const name = element.getAttribute('name');
 
         if (name) {
@@ -46,28 +68,14 @@ function keyedElements(rootDocument) {
             return { element, key: `details:${hash(name)}:${groupIndex}` };
         }
 
-        return { element, key: `details:index:${details.indexOf(element)}` };
-    }).filter(Boolean);
+        return { element, key: `details:index:${index}` };
+    });
 }
 
-function captureContext(rootWindow, rootDocument, form) {
-    const keyed = keyedElements(rootDocument);
-    const keysByElement = new Map(keyed.map(({ element, key }) => [element, key]));
-    const openDetails = keyed
-        .filter(({ element }) => element.tagName === 'DETAILS' && element.open)
+function captureContext(rootWindow, rootDocument) {
+    const openDetails = keyedDetails(rootDocument)
+        .filter(({ element }) => element.open)
         .map(({ key }) => key);
-    const anchors = [];
-
-    for (let element = form; element && element !== rootDocument.body; element = element.parentElement) {
-        const key = keysByElement.get(element);
-
-        if (key) {
-            anchors.push({
-                key,
-                viewportTop: element.getBoundingClientRect().top,
-            });
-        }
-    }
 
     return {
         savedAt: Date.now(),
@@ -75,7 +83,6 @@ function captureContext(rootWindow, rootDocument, form) {
         scrollX: rootWindow.scrollX,
         scrollY: rootWindow.scrollY,
         openDetails,
-        anchors,
     };
 }
 
@@ -92,7 +99,60 @@ function isEligibleForm(rootWindow, form) {
         === new URL(rootWindow.location.href).origin;
 }
 
+function parseStoredValue(serializedValue) {
+    try {
+        return JSON.parse(serializedValue);
+    } catch (error) {
+        if (error instanceof SyntaxError) {
+            return null;
+        }
+
+        throw error;
+    }
+}
+
+function isRecentPosition(position) {
+    if (
+        ! position
+        || ! Number.isFinite(position.savedAt)
+        || Date.now() - position.savedAt < 0
+        || Date.now() - position.savedAt > MAX_CONTEXT_AGE
+        || ! Number.isFinite(position.scrollX)
+        || ! Number.isFinite(position.scrollY)
+    ) {
+        return false;
+    }
+
+    return true;
+}
+
+function restoreScrollPosition(rootWindow, position) {
+    rootWindow.requestAnimationFrame(() => {
+        if (rootWindow.scrollX !== position.scrollX || rootWindow.scrollY !== position.scrollY) {
+            rootWindow.scrollTo(position.scrollX, position.scrollY);
+        }
+
+        restoreNativeScrollRestoration(rootWindow);
+    });
+}
+
+function restoreOpenDetails(rootDocument, context) {
+    const details = keyedDetails(rootDocument);
+    const openDetails = new Set(context.openDetails);
+
+    for (const { element, key } of details) {
+        element.open = openDetails.has(key);
+    }
+}
+
 export function initializeNavigationContext(rootWindow = window, rootDocument = document) {
+    const storage = rootWindow.sessionStorage;
+    const isReload = navigationType(rootWindow) === 'reload';
+
+    if (isReload || storage.getItem(STORAGE_KEY) !== null) {
+        setManualScrollRestoration(rootWindow);
+    }
+
     rootDocument.addEventListener('submit', (event) => {
         const form = event.target;
 
@@ -100,71 +160,92 @@ export function initializeNavigationContext(rootWindow = window, rootDocument = 
             return;
         }
 
-        rootWindow.sessionStorage.setItem(
+        setManualScrollRestoration(rootWindow);
+        storage.setItem(
             STORAGE_KEY,
-            JSON.stringify(captureContext(rootWindow, rootDocument, form)),
+            JSON.stringify(captureContext(rootWindow, rootDocument)),
         );
     });
 
-    const restoreContext = () => {
-        const serializedContext = rootWindow.sessionStorage.getItem(STORAGE_KEY);
+    const savePagePosition = () => {
+        storage.setItem(
+            scrollPositionStorageKey(rootWindow.location),
+            JSON.stringify({
+                savedAt: Date.now(),
+                scrollX: rootWindow.scrollX,
+                scrollY: rootWindow.scrollY,
+            }),
+        );
+    };
 
-        if (serializedContext === null) {
+    let saveScheduled = false;
+    const savePagePositionAfterScroll = () => {
+        if (saveScheduled) {
             return;
         }
 
-        rootWindow.sessionStorage.removeItem(STORAGE_KEY);
-
-        let context;
-
-        try {
-            context = JSON.parse(serializedContext);
-        } catch (error) {
-            if (error instanceof SyntaxError) {
-                return;
-            }
-
-            throw error;
-        }
-
-        if (
-            ! context
-            || ! Number.isFinite(context.savedAt)
-            || Date.now() - context.savedAt < 0
-            || Date.now() - context.savedAt > MAX_CONTEXT_AGE
-            || ! Number.isFinite(context.scrollX)
-            || ! Number.isFinite(context.scrollY)
-            || context.pageKey !== pageKey(rootWindow.location)
-            || ! Array.isArray(context.openDetails)
-            || ! Array.isArray(context.anchors)
-        ) {
-            return;
-        }
-
-        const keyed = keyedElements(rootDocument);
-        const elementsByKey = new Map(keyed.map(({ element, key }) => [key, element]));
-        const openDetails = new Set(context.openDetails);
-
-        for (const { element, key } of keyed) {
-            if (element.tagName === 'DETAILS') {
-                element.open = openDetails.has(key);
-            }
-        }
-
-        const anchor = context.anchors.find(({ key }) => elementsByKey.has(key));
-
+        saveScheduled = true;
         rootWindow.requestAnimationFrame(() => {
-            if (anchor) {
-                const element = elementsByKey.get(anchor.key);
-                const documentTop = element.getBoundingClientRect().top + rootWindow.scrollY;
+            saveScheduled = false;
+            savePagePosition();
+        });
+    };
 
-                rootWindow.scrollTo(context.scrollX, Math.max(0, documentTop - anchor.viewportTop));
+    rootWindow.addEventListener('scroll', savePagePositionAfterScroll, { passive: true });
+    rootWindow.addEventListener('pagehide', savePagePosition);
+
+    let restorationStarted = false;
+    const restoreContext = () => {
+        if (restorationStarted) {
+            return;
+        }
+
+        restorationStarted = true;
+        const serializedContext = storage.getItem(STORAGE_KEY);
+
+        if (serializedContext !== null) {
+            storage.removeItem(STORAGE_KEY);
+            const context = parseStoredValue(serializedContext);
+
+            if (
+                isRecentPosition(context)
+                && Array.isArray(context.openDetails)
+            ) {
+                if (context.pageKey === pageKey(rootWindow.location)) {
+                    restoreOpenDetails(rootDocument, context);
+                }
+
+                restoreScrollPosition(rootWindow, context);
 
                 return;
             }
+        }
 
-            rootWindow.scrollTo(context.scrollX, context.scrollY);
-        });
+        if (! isReload) {
+            restoreNativeScrollRestoration(rootWindow);
+
+            return;
+        }
+
+        const positionKey = scrollPositionStorageKey(rootWindow.location);
+        const serializedPosition = storage.getItem(positionKey);
+
+        if (serializedPosition === null) {
+            restoreNativeScrollRestoration(rootWindow);
+
+            return;
+        }
+
+        const position = parseStoredValue(serializedPosition);
+
+        if (! isRecentPosition(position)) {
+            storage.removeItem(positionKey);
+            restoreNativeScrollRestoration(rootWindow);
+
+            return;
+        }
+
+        restoreScrollPosition(rootWindow, position);
     };
 
     rootWindow.addEventListener('pageshow', restoreContext, { once: true });

@@ -640,6 +640,84 @@ class CompanyWorkflowTest extends TestCase
             ->assertSee('1 résultat(s)');
     }
 
+    public function test_manager_company_date_filters_include_overlapping_contracts_and_display_company_details(): void
+    {
+        $manager = $this->makeManager('Gestionnaire période');
+        $prestataire = $this->makePrestataire('Prestataire période');
+        $this->assignPrestataireToManager($manager, $prestataire);
+
+        $lowerBoundary = $this->makeCompany($prestataire, 'Contrat finissant à la borne basse', Company::STATUS_PENDING);
+        $lowerBoundary->update([
+            'contract_start_date' => '2026-05-01',
+            'contract_end_date' => '2026-06-01',
+            'activity' => 'Construction',
+        ]);
+        $overlapping = $this->makeCompany($prestataire, 'Contrat chevauchant la période', Company::STATUS_PENDING);
+        $overlapping->update([
+            'contract_start_date' => '2026-05-15',
+            'contract_end_date' => '2026-06-15',
+            'activity' => 'Maintenance',
+        ]);
+        $upperBoundary = $this->makeCompany($prestataire, 'Contrat commençant à la borne haute', Company::STATUS_PENDING);
+        $upperBoundary->update([
+            'contract_start_date' => '2026-06-30',
+            'contract_end_date' => '2026-07-31',
+            'activity' => 'Électricité',
+        ]);
+        $beforePeriod = $this->makeCompany($prestataire, 'Contrat avant la période', Company::STATUS_PENDING);
+        $beforePeriod->update([
+            'contract_start_date' => '2026-04-01',
+            'contract_end_date' => '2026-05-31',
+        ]);
+        $afterPeriod = $this->makeCompany($prestataire, 'Contrat après la période', Company::STATUS_PENDING);
+        $afterPeriod->update([
+            'contract_start_date' => '2026-07-01',
+            'contract_end_date' => '2026-08-31',
+        ]);
+        $openStart = $this->makeCompany($prestataire, 'Contrat sans début renseigné', Company::STATUS_PENDING);
+        $openStart->update(['contract_end_date' => '2026-06-10']);
+        $openEnd = $this->makeCompany($prestataire, 'Contrat sans fin renseignée', Company::STATUS_PENDING);
+        $openEnd->update(['contract_start_date' => '2026-06-20']);
+        $unknownPeriod = $this->makeCompany($prestataire, 'Contrat sans période renseignée', Company::STATUS_PENDING);
+
+        $this->actingAs($manager)
+            ->get(route('gestionnaire.companies.index', [
+                'contract_start_date' => '2026-06-01',
+                'contract_end_date' => '2026-06-30',
+            ]))
+            ->assertOk()
+            ->assertSee($lowerBoundary->name)
+            ->assertSee($overlapping->name)
+            ->assertSee($upperBoundary->name)
+            ->assertSee($openStart->name)
+            ->assertSee($openEnd->name)
+            ->assertSee($unknownPeriod->name)
+            ->assertDontSee($beforePeriod->name)
+            ->assertDontSee($afterPeriod->name)
+            ->assertSee('01/05/2026')
+            ->assertSee('01/06/2026')
+            ->assertSee('Début : non renseigné')
+            ->assertSee('Fin : non renseignée')
+            ->assertSee('Construction')
+            ->assertSee('Maintenance')
+            ->assertSee('Électricité')
+            ->assertSee('Non renseignée');
+    }
+
+    public function test_manager_company_date_filter_rejects_an_end_date_before_the_start_date(): void
+    {
+        $manager = $this->makeManager('Gestionnaire dates invalides');
+
+        $this->actingAs($manager)
+            ->get(route('gestionnaire.companies.index', [
+                'contract_start_date' => '2026-06-30',
+                'contract_end_date' => '2026-06-01',
+            ]))
+            ->assertSessionHasErrors([
+                'contract_end_date' => 'La date de fin du filtre doit être postérieure ou égale à la date de début.',
+            ]);
+    }
+
     public function test_manager_company_filter_isolation_and_pagination_preserve_filters(): void
     {
         $manager = $this->makeManager('Gestionnaire pagination');
@@ -648,7 +726,11 @@ class CompanyWorkflowTest extends TestCase
         $this->assignPrestataireToManager($manager, $assignedPrestataire);
 
         foreach (range(1, 16) as $index) {
-            $this->makeCompany($assignedPrestataire, 'Entreprise pagination '.$index, Company::STATUS_PENDING);
+            $company = $this->makeCompany($assignedPrestataire, 'Entreprise pagination '.$index, Company::STATUS_PENDING);
+            $company->update([
+                'contract_start_date' => '2026-01-01',
+                'contract_end_date' => '2026-12-31',
+            ]);
         }
         $privateCompany = $this->makeCompany($unassignedPrestataire, 'Entreprise privée', Company::STATUS_PENDING);
 
@@ -656,6 +738,8 @@ class CompanyWorkflowTest extends TestCase
             ->get(route('gestionnaire.companies.index', [
                 'status' => Company::STATUS_PENDING,
                 'prestataire_id' => $assignedPrestataire->id,
+                'contract_start_date' => '2026-06-01',
+                'contract_end_date' => '2026-06-30',
                 'page' => 2,
             ]))
             ->assertOk()
@@ -663,6 +747,8 @@ class CompanyWorkflowTest extends TestCase
             ->assertDontSee($privateCompany->name)
             ->assertSee('prestataire_id='.$assignedPrestataire->id, false)
             ->assertSee('status='.Company::STATUS_PENDING, false)
+            ->assertSee('contract_start_date=2026-06-01', false)
+            ->assertSee('contract_end_date=2026-06-30', false)
             ->assertSee('href="'.route('gestionnaire.companies.index').'"', false);
 
         $this->get(route('gestionnaire.companies.index', ['prestataire_id' => $unassignedPrestataire->id]))

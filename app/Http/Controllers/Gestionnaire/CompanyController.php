@@ -31,10 +31,19 @@ class CompanyController extends Controller
             'search' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', 'string', Rule::in([Company::STATUS_PENDING, Company::STATUS_VALIDATED, Company::STATUS_REJECTED])],
             'prestataire_id' => ['nullable', 'integer', Rule::exists('users', 'id')->whereIn('id', $accessiblePrestataireIds)],
+            'contract_start_date' => ['nullable', 'date'],
+            'contract_end_date' => [
+                'nullable',
+                'date',
+                Rule::when($request->filled('contract_start_date'), ['after_or_equal:contract_start_date']),
+            ],
         ], [
             'search.max' => 'La recherche ne peut pas dépasser 100 caractères.',
             'status.in' => 'Le statut sélectionné est invalide.',
             'prestataire_id.exists' => 'Le prestataire sélectionné est invalide.',
+            'contract_start_date.date' => 'La date de début du filtre doit être une date valide.',
+            'contract_end_date.date' => 'La date de fin du filtre doit être une date valide.',
+            'contract_end_date.after_or_equal' => 'La date de fin du filtre doit être postérieure ou égale à la date de début.',
         ]);
 
         $companies = Company::query()
@@ -56,6 +65,18 @@ class CompanyController extends Controller
             })
             ->when(isset($filters['status']), fn (Builder $query) => $query->where('status', $filters['status']))
             ->when(isset($filters['prestataire_id']), fn (Builder $query) => $query->where('prestataire_id', $filters['prestataire_id']))
+            ->when(isset($filters['contract_start_date']), function (Builder $query) use ($filters): void {
+                $query->where(function (Builder $overlapQuery) use ($filters): void {
+                    $overlapQuery->whereNull('contract_end_date')
+                        ->orWhereDate('contract_end_date', '>=', $filters['contract_start_date']);
+                });
+            })
+            ->when(isset($filters['contract_end_date']), function (Builder $query) use ($filters): void {
+                $query->where(function (Builder $overlapQuery) use ($filters): void {
+                    $overlapQuery->whereNull('contract_start_date')
+                        ->orWhereDate('contract_start_date', '<=', $filters['contract_end_date']);
+                });
+            })
             ->orderByDesc('updated_at')
             ->paginate(15)
             ->withQueryString();
