@@ -17,6 +17,7 @@ class Permission extends Model
         'documents.download' => ['module' => 'documents', 'label' => 'Télécharger les documents'],
         'entreprises.view' => ['module' => 'entreprises', 'label' => 'Consulter les entreprises'],
         'entreprises.edit' => ['module' => 'entreprises', 'label' => 'Compléter ou modifier les informations des entreprises'],
+        'entreprises.toggle_status' => ['module' => 'entreprises', 'label' => 'Activer ou désactiver une entreprise'],
         'entreprises.validate' => ['module' => 'entreprises', 'label' => 'Valider les entreprises et leurs documents'],
         'entreprises.reject' => ['module' => 'entreprises', 'label' => 'Rejeter les entreprises et leurs documents'],
         'entreprises.download' => ['module' => 'entreprises', 'label' => 'Télécharger et prévisualiser les documents des entreprises'],

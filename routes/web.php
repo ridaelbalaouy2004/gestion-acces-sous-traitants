@@ -31,6 +31,7 @@ use App\Http\Controllers\Prestataire\RequiredDocumentsGuideController as Prestat
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ResponsableSecurite\DocumentController as ResponsableSecuriteDocumentController;
 use App\Http\Middleware\EnsureActiveUser;
+use App\Http\Middleware\EnsureCompanyActiveForMutations;
 use App\Http\Middleware\EnsurePrestatairePasswordChange;
 use App\Http\Middleware\ShareUnreadNotificationCount;
 use App\Models\CompanyEmployeeDocument;
@@ -70,7 +71,10 @@ Route::middleware([
             ->name('notifications.read');
     });
 
-    Route::prefix('prestataire')->name('prestataire.')->middleware('role:prestataire')->group(function () {
+    Route::prefix('prestataire')->name('prestataire.')->middleware([
+        'role:prestataire',
+        EnsureCompanyActiveForMutations::class,
+    ])->group(function () {
         Route::get('/mot-de-passe', [PasswordController::class, 'edit'])->name('password.edit');
         Route::put('/mot-de-passe', [PasswordController::class, 'update'])->name('password.update');
         Route::get('/profil', [ProfileController::class, 'show'])->name('profile');
@@ -303,7 +307,10 @@ Route::middleware([
         Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
     });
 
-    Route::prefix('gestionnaire')->name('gestionnaire.')->middleware('role:gestionnaire')->group(function () {
+    Route::prefix('gestionnaire')->name('gestionnaire.')->middleware([
+        'role:gestionnaire',
+        EnsureCompanyActiveForMutations::class,
+    ])->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'gestionnaire'])->name('dashboard');
         Route::get('/mot-de-passe', [PasswordController::class, 'edit'])->name('password.edit');
         Route::put('/mot-de-passe', [PasswordController::class, 'update'])->name('password.update');
@@ -355,6 +362,10 @@ Route::middleware([
             ->whereNumber('company')
             ->middleware('manager.permission:entreprises.view')
             ->name('companies.show');
+        Route::patch('/entreprises/{company}/activation', [GestionnaireCompanyController::class, 'updateActivation'])
+            ->whereNumber('company')
+            ->middleware(['manager.permission:entreprises.view', 'manager.permission:entreprises.toggle_status'])
+            ->name('companies.activation.update');
         Route::get('/entreprises/{company}/documents/dossier-complet.zip', [CompanyDocumentsZipController::class, 'downloadForManager'])
             ->whereNumber('company')
             ->middleware([

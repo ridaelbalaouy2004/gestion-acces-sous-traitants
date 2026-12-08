@@ -112,7 +112,7 @@ class CompanyEmployeeController extends Controller
     {
         $employee = $this->accessibleSubmittedEmployee($request, $employee);
         $employee->load([
-            'company:id,name,prestataire_id,status',
+            'company:id,name,prestataire_id,status,is_active',
             'company.prestataire:id,name',
             'documents' => fn (Relation $query) => $query->visibleToManager(),
             'documents.versions.uploadedBy:id,name',

@@ -132,11 +132,20 @@
                         @endif
 
                         <div class="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+                        @if (! $company->is_active)
+                            <p class="w-full rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700" role="status">
+                                Entreprise désactivée : les validations et rejets sont suspendus. Réactivez l'entreprise pour reprendre ces opérations.
+                            </p>
+                        @endif
                         @if ($company->status === \App\Models\Company::STATUS_PENDING && auth()->user()->hasPermission('entreprises.validate'))
                             <form method="POST" action="{{ route('gestionnaire.delegated.companies.approve', [$prestataire, $company]) }}">
                                 @csrf
                                 @if ($approvalBlockers === [])
-                                    <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#164f43] px-4 text-sm font-semibold text-white transition hover:bg-[#123e36] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164f43]">Valider l’entreprise</button>
+                                    @if ($company->is_active)
+                                        <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#164f43] px-4 text-sm font-semibold text-white transition hover:bg-[#123e36] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164f43]">Valider l’entreprise</button>
+                                    @else
+                                        <button type="button" disabled class="inline-flex min-h-10 cursor-not-allowed items-center justify-center rounded-xl bg-slate-300 px-4 text-sm font-semibold text-slate-600">Valider l’entreprise</button>
+                                    @endif
                                 @else
                                     <button type="button" disabled aria-describedby="company-approval-blockers-{{ $company->id }}" class="inline-flex min-h-9 cursor-not-allowed items-center justify-center rounded-lg bg-slate-300 px-3 text-sm font-semibold text-slate-600">Valider l’entreprise</button>
                                 @endif

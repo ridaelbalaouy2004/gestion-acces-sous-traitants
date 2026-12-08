@@ -116,6 +116,56 @@ class CompanyController extends Controller
         ]));
     }
 
+    public function updateActivation(Request $request, Company $company): RedirectResponse
+    {
+        $manager = $this->currentManager($request);
+        abort_unless(
+            $manager->hasPermission('entreprises.view')
+                && $manager->hasPermission('entreprises.toggle_status'),
+            403,
+        );
+
+        $validated = $request->validate([
+            'is_active' => ['required', 'boolean'],
+        ]);
+        $isActive = (bool) $validated['is_active'];
+
+        $company = DB::transaction(function () use ($manager, $company, $isActive): Company {
+            $lockedCompany = Company::query()
+                ->whereKey($company->getKey())
+                ->whereHas('prestataire', fn (Builder $query) => $query
+                    ->whereIn('users.id', $manager->accessiblePrestataires()->select('users.id')))
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedCompany->is_active === $isActive) {
+                return $lockedCompany;
+            }
+
+            $lockedCompany->is_active = $isActive;
+            $lockedCompany->save();
+            $lockedCompany->reviewHistory()->create([
+                'user_id' => $manager->getKey(),
+                'action' => $isActive ? 'company_activated' : 'company_deactivated',
+                'from_status' => $lockedCompany->status,
+                'to_status' => $lockedCompany->status,
+                'reason' => $isActive
+                    ? 'Entreprise réactivée. Les statuts des ressources liées sont conservés.'
+                    : 'Entreprise désactivée. Les ressources liées sont suspendues sans modifier leurs statuts.',
+                'metadata' => ['is_active' => $isActive],
+            ]);
+
+            return $lockedCompany;
+        });
+
+        $statusMessage = $isActive
+            ? 'L’entreprise a été réactivée. Les statuts des ressources liées n’ont pas été modifiés.'
+            : 'L’entreprise a été désactivée. Les opérations métier sur ses ressources sont suspendues.';
+
+        return to_route('gestionnaire.companies.index')
+            ->with('status', $statusMessage);
+    }
+
     public function update(Request $request, Company $company): RedirectResponse
     {
         $company = $this->accessibleSubmittedCompany($request, $company);

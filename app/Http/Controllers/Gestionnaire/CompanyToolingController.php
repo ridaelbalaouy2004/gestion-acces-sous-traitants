@@ -105,7 +105,7 @@ class CompanyToolingController extends Controller
     {
         $tooling = $this->accessibleSubmittedTooling($request, $tooling);
         $tooling->load([
-            'company:id,name,prestataire_id,status',
+            'company:id,name,prestataire_id,status,is_active',
             'company.prestataire:id,name',
             'documents' => fn (Relation $query) => $query->visibleToManager(),
             'documents.versions.uploadedBy:id,name',

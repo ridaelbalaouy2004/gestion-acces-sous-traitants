@@ -29,7 +29,7 @@ class CompanyBulkEntryEmployeeController extends Controller
         $manager = $this->currentManager($request);
         $batch = $this->visibleBatch($manager, $batch);
         $batch->load([
-            'company:id,name,prestataire_id',
+            'company:id,name,prestataire_id,is_active',
             'company.prestataire:id,name',
         ]);
         $rows = $batch->rows()

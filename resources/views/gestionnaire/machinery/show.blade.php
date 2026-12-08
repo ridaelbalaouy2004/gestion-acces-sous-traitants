@@ -101,11 +101,16 @@
 
             @if ($machinery->status === 'pending')
                 <div class="mt-6 flex flex-col gap-5 border-t border-slate-100 pt-5">
+                    @if (! $machinery->company->is_active)
+                        <p class="rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700" role="status">
+                            Entreprise désactivée : les validations et rejets sont suspendus. Réactivez l'entreprise pour reprendre ces opérations.
+                        </p>
+                    @endif
                     @if (auth()->user()->hasPermission('machinery.approve'))
                         @if ($machinery->company->status === 'validated')
                             <form method="POST" action="{{ route('gestionnaire.machinery.approve', $machinery) }}">
                                 @csrf
-                                <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800">Valider l’engin</button>
+                                <button type="submit" @disabled(! $machinery->company->is_active) class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">Valider l’engin</button>
                                 <p class="mt-2 text-xs text-slate-500">Cette décision ne modifie aucun document ni le statut de l’entreprise.</p>
                             </form>
                         @else
@@ -117,9 +122,9 @@
                         <form method="POST" action="{{ route('gestionnaire.machinery.reject', $machinery) }}" class="max-w-2xl">
                             @csrf
                             <label for="machinery-rejection-reason" class="mb-1.5 block text-sm font-semibold text-slate-700">Motif du rejet <span class="text-red-600" aria-hidden="true">*</span></label>
-                            <textarea id="machinery-rejection-reason" name="reason" rows="4" minlength="10" maxlength="2000" required class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900">{{ old('reason') }}</textarea>
+                            <textarea id="machinery-rejection-reason" name="reason" rows="4" minlength="10" maxlength="2000" required @disabled(! $machinery->company->is_active) class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500">{{ old('reason') }}</textarea>
                             @error('reason')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
-                            <button type="submit" class="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800">Rejeter l’engin</button>
+                            <button type="submit" @disabled(! $machinery->company->is_active) class="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">Rejeter l’engin</button>
                         </form>
                     @endif
                 </div>
@@ -139,6 +144,7 @@
                                 $document->status === 'pending'
                                 && $machinery->company->status === 'validated'
                                 && auth()->user()->hasPermission('machinery.approve')
+                                && $machinery->company->is_active
                             )
                                 <label class="mb-2 inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">
                                     <input
@@ -193,7 +199,7 @@
                                 @if ($machinery->company->status === 'validated')
                                     <form method="POST" action="{{ route('gestionnaire.machinery.documents.approve', [$machinery, $document]) }}">
                                         @csrf
-                                        <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Valider ce document</button>
+                                        <button type="submit" @disabled(! $machinery->company->is_active) class="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">Valider ce document</button>
                                     </form>
                                 @else
                                     <button type="button" disabled class="inline-flex min-h-10 cursor-not-allowed items-center justify-center rounded-lg bg-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-600">Valider ce document</button>
@@ -204,9 +210,9 @@
                                 <form method="POST" action="{{ route('gestionnaire.machinery.documents.reject', [$machinery, $document]) }}" class="max-w-2xl">
                                     @csrf
                                     <label for="document-reason-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Motif du rejet <span class="text-red-600" aria-hidden="true">*</span></label>
-                                    <textarea id="document-reason-{{ $document->id }}" name="reason" rows="3" minlength="10" maxlength="2000" required class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900">{{ old('reason') }}</textarea>
+                                    <textarea id="document-reason-{{ $document->id }}" name="reason" rows="3" minlength="10" maxlength="2000" required @disabled(! $machinery->company->is_active) class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500">{{ old('reason') }}</textarea>
                                     @error('reason')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
-                                    <button type="submit" class="mt-3 inline-flex min-h-10 items-center justify-center rounded-lg bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800">Rejeter ce document</button>
+                                    <button type="submit" @disabled(! $machinery->company->is_active) class="mt-3 inline-flex min-h-10 items-center justify-center rounded-lg bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">Rejeter ce document</button>
                                 </form>
                             @endif
                         </div>
@@ -218,6 +224,7 @@
                 @include('shared.bulk-document-approval', [
                     'action' => route('gestionnaire.machinery.documents.approve-selected', $machinery),
                     'description' => 'Sélectionnez uniquement les documents en attente de cet engin.',
+                    'companyActive' => $machinery->company->is_active,
                 ])
             @endif
         </section>

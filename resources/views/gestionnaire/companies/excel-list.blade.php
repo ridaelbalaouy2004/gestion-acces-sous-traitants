@@ -27,6 +27,11 @@
     @endphp
 
     <section class="space-y-6">
+        @if (! $company->is_active)
+            <div class="rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700" role="status">
+                Entreprise désactivée : les validations et rejets sont suspendus. Réactivez l'entreprise pour reprendre ces opérations.
+            </div>
+        @endif
         <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
                 <a href="{{ route('gestionnaire.companies.show', $company) }}" class="text-sm font-semibold text-blue-700 hover:text-blue-900">← Retour au dossier de l’entreprise</a>
@@ -152,15 +157,15 @@
                                         @if ($canApprove && ! $legacy && $status === 'pending')
                                             <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.review.rows.approve', [$company, $document, $entry['batch_id'], $entry['id']]) }}">
                                                 @csrf
-                                                <button type="submit" class="text-sm font-semibold text-emerald-700 hover:text-emerald-900">Approuver la ligne</button>
+                                                <button type="submit" @disabled(! $company->is_active) class="text-sm font-semibold text-emerald-700 hover:text-emerald-900 disabled:cursor-not-allowed disabled:text-slate-400">Approuver la ligne</button>
                                             </form>
                                         @endif
                                         @if ($canReturn && ! $legacy && $status === 'pending')
                                             <form method="POST" action="{{ route('gestionnaire.companies.documents.excel.review.rows.return', [$company, $document, $entry['batch_id'], $entry['id']]) }}" class="flex flex-col gap-2">
                                                 @csrf
                                                 <label for="reason-{{ $entry['source'] }}-{{ $entry['id'] }}" class="sr-only">Motif obligatoire du retour</label>
-                                                <textarea id="reason-{{ $entry['source'] }}-{{ $entry['id'] }}" name="reason" required maxlength="5000" rows="2" placeholder="Motif obligatoire du retour" class="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs text-slate-900"></textarea>
-                                                <button type="submit" class="self-start text-sm font-semibold text-amber-800 hover:text-amber-950">Retourner la ligne</button>
+                                                <textarea id="reason-{{ $entry['source'] }}-{{ $entry['id'] }}" name="reason" required maxlength="5000" rows="2" @disabled(! $company->is_active) placeholder="Motif obligatoire du retour" class="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs text-slate-900 disabled:bg-slate-100"></textarea>
+                                                <button type="submit" @disabled(! $company->is_active) class="self-start text-sm font-semibold text-amber-800 hover:text-amber-950 disabled:cursor-not-allowed disabled:text-slate-400">Retourner la ligne</button>
                                             </form>
                                         @endif
 

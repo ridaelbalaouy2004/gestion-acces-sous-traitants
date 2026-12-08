@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'assignment',
     'contract_start_date',
     'contract_end_date',
+    'is_active',
     'additional_info',
     'status',
     'rejection_reason',
@@ -26,6 +27,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 ])]
 class Company extends Model
 {
+    protected $attributes = [
+        'is_active' => true,
+    ];
+
     public const STATUS_DRAFT = 'draft';
 
     public const STATUS_PENDING = 'pending';
@@ -43,6 +48,7 @@ class Company extends Model
     protected function casts(): array
     {
         return [
+            'is_active' => 'boolean',
             'contract_start_date' => 'date',
             'contract_end_date' => 'date',
             'validated_at' => 'datetime',

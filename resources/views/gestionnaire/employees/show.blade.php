@@ -105,6 +105,11 @@
 
             @if ($employee->status === 'pending' && (auth()->user()->hasPermission('employees.validate') || auth()->user()->hasPermission('employees.reject')))
                 <div class="mt-6 flex flex-col gap-5 border-t border-slate-100 pt-5">
+                    @if (! $employee->company->is_active)
+                        <p class="rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700" role="status">
+                            Entreprise désactivée : les validations et rejets sont suspendus. Réactivez l'entreprise pour reprendre ces opérations.
+                        </p>
+                    @endif
                     @if ($approvalBlockers !== [])
                         <div id="employee-approval-blockers" class="rounded-xl border border-amber-300 bg-amber-50 p-4" role="alert">
                             <h4 class="text-sm font-semibold text-amber-950">Approbation finale impossible</h4>
@@ -121,7 +126,7 @@
                             <form method="POST" action="{{ route('gestionnaire.employees.approve', $employee) }}">
                                 @csrf
                                 @if ($approvalBlockers === [])
-                                    <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800">Valider l’employé</button>
+                                    <button type="submit" @disabled(! $employee->company->is_active) class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">Valider l’employé</button>
                                 @else
                                     <button type="button" disabled aria-describedby="employee-approval-blockers" class="inline-flex min-h-11 cursor-not-allowed items-center justify-center rounded-xl bg-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-600">Valider l’employé</button>
                                 @endif
@@ -132,10 +137,10 @@
                             <form method="POST" action="{{ route('gestionnaire.employees.reject', $employee) }}" class="max-w-2xl">
                                 @csrf
                                 <label for="employee-rejection-reason" class="mb-1.5 block text-sm font-semibold text-slate-700">Motif du rejet <span class="text-red-600" aria-hidden="true">*</span></label>
-                                <textarea id="employee-rejection-reason" name="reason" rows="4" minlength="10" maxlength="2000" required class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900">{{ old('reason') }}</textarea>
+                                <textarea id="employee-rejection-reason" name="reason" rows="4" minlength="10" maxlength="2000" required @disabled(! $employee->company->is_active) class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500">{{ old('reason') }}</textarea>
                                 <p class="mt-1.5 text-xs text-slate-500">Obligatoire, entre 10 et 2 000 caractères.</p>
                                 @error('reason')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
-                                <button type="submit" class="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800">Rejeter l’employé</button>
+                                <button type="submit" @disabled(! $employee->company->is_active) class="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">Rejeter l’employé</button>
                             </form>
                         @endif
                     @else
@@ -166,6 +171,7 @@
                                 $document->status === 'pending'
                                 && $employee->company->status === 'validated'
                                 && auth()->user()->hasPermission('employees.validate')
+                                && $employee->company->is_active
                             )
                                 <label class="mb-2 inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">
                                     <input
@@ -221,7 +227,7 @@
                             @if ($employee->company->status === 'validated' && auth()->user()->hasPermission('employees.validate'))
                                 <form method="POST" action="{{ route('gestionnaire.employees.documents.approve', [$employee, $document]) }}">
                                     @csrf
-                                    <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Valider ce document</button>
+                                    <button type="submit" @disabled(! $employee->company->is_active) class="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">Valider ce document</button>
                                 </form>
                             @elseif ($employee->company->status !== 'validated' && auth()->user()->hasPermission('employees.validate'))
                                 <button type="button" disabled class="inline-flex min-h-10 cursor-not-allowed items-center justify-center rounded-lg bg-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-600">Valider ce document</button>
@@ -231,8 +237,8 @@
                                 <form method="POST" action="{{ route('gestionnaire.employees.documents.reject', [$employee, $document]) }}" class="max-w-2xl">
                                     @csrf
                                     <label for="document-reason-{{ $document->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Motif du rejet <span class="text-red-600" aria-hidden="true">*</span></label>
-                                    <textarea id="document-reason-{{ $document->id }}" name="reason" rows="3" minlength="10" maxlength="2000" required class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900">{{ old('reason') }}</textarea>
-                                    <button type="submit" class="mt-3 inline-flex min-h-10 items-center justify-center rounded-lg bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800">Rejeter ce document</button>
+                                    <textarea id="document-reason-{{ $document->id }}" name="reason" rows="3" minlength="10" maxlength="2000" required @disabled(! $employee->company->is_active) class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500">{{ old('reason') }}</textarea>
+                                    <button type="submit" @disabled(! $employee->company->is_active) class="mt-3 inline-flex min-h-10 items-center justify-center rounded-lg bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">Rejeter ce document</button>
                                 </form>
                             @endif
                         </div>
@@ -244,6 +250,7 @@
                 @include('shared.bulk-document-approval', [
                     'action' => route('gestionnaire.employees.documents.approve-selected', $employee),
                     'description' => 'Sélectionnez uniquement les documents en attente de cet employé.',
+                    'companyActive' => $employee->company->is_active,
                 ])
             @endif
         </section>

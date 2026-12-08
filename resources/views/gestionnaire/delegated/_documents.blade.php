@@ -1,4 +1,7 @@
 @php
+    $recordCompanyActive = $kind === 'company'
+        ? $record->is_active
+        : $record->company->is_active;
     $previewRoute = match ($kind) {
         'company' => 'gestionnaire.companies.documents.preview',
         'employee' => 'gestionnaire.employees.documents.preview',
@@ -37,6 +40,12 @@
     };
 @endphp
 
+@if (! $recordCompanyActive)
+    <div class="mb-4 rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700" role="status">
+        Entreprise désactivée : les validations et rejets sont suspendus. Réactivez l'entreprise pour reprendre ces opérations.
+    </div>
+@endif
+
 @if ($kind === 'company')
     <div class="mt-5 grid gap-4 lg:grid-cols-2">
         @foreach ($documents as $document)
@@ -55,7 +64,7 @@
                 };
             @endphp
             <div class="flex min-w-0 items-stretch gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-                @if ($document->exists && $document->status === \App\Models\CompanyDocument::STATUS_PENDING && auth()->user()->hasPermission('entreprises.validate'))
+                @if ($document->exists && $document->status === \App\Models\CompanyDocument::STATUS_PENDING && auth()->user()->hasPermission('entreprises.validate') && $recordCompanyActive)
                     <label class="inline-flex shrink-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-center text-xs font-semibold text-slate-700">
                         <input
                             type="checkbox"
@@ -122,7 +131,7 @@
                         @if (auth()->user()->hasPermission('entreprises.validate'))
                             <form method="POST" action="{{ route('gestionnaire.delegated.companies.documents.approve', [$prestataire, $record, $document]) }}" class="rounded-xl border border-slate-200 bg-white p-4">
                                 @csrf
-                                <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#164f43] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#123e36]">
+                                <button type="submit" @disabled(! $recordCompanyActive) class="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#164f43] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#123e36] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">
                                     Valider ce document
                                 </button>
                             </form>
@@ -140,10 +149,11 @@
                                     minlength="10"
                                     maxlength="2000"
                                     required
-                                    class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900"
+                                    @disabled(! $recordCompanyActive)
+                                    class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                                 >{{ old('reason') }}</textarea>
                                 @error('reason')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
-                                <button type="submit" class="mt-3 inline-flex min-h-10 items-center justify-center rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-800">
+                                <button type="submit" @disabled(! $recordCompanyActive) class="mt-3 inline-flex min-h-10 items-center justify-center rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">
                                     Rejeter ce document
                                 </button>
                             </form>
@@ -237,11 +247,16 @@
             class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm"
         >
             @csrf
+            @if (! $recordCompanyActive)
+                <p class="w-full rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700" role="status">
+                    Entreprise désactivée : les validations et rejets sont suspendus. Réactivez l'entreprise pour reprendre ces opérations.
+                </p>
+            @endif
             <p class="text-sm text-slate-600">Sélectionnez les documents en attente de ce Prestataire.</p>
             <button
                 type="submit"
                 data-delegated-company-document-submit
-                disabled
+                @disabled(! $recordCompanyActive)
                 class="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#164f43] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#123e36] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
             >
                 Valider tout (0)
@@ -258,6 +273,11 @@
 
                 const checkboxes = Array.from(document.querySelectorAll(`[form="${form.id}"][data-delegated-company-document-checkbox]`));
                 const updateSelection = () => {
+                    if ('{{ $recordCompanyActive ? '1' : '0' }}' === '0') {
+                        submitButton.disabled = true;
+                        submitButton.textContent = 'Valider tout';
+                        return;
+                    }
                     const count = checkboxes.filter((checkbox) => checkbox.checked).length;
                     submitButton.disabled = count === 0;
                     submitButton.textContent = `Valider tout (${count})`;
@@ -320,6 +340,7 @@
                     $document->status === \App\Models\CompanyEmployeeDocument::STATUS_PENDING
                     && $company->status === \App\Models\Company::STATUS_VALIDATED
                     && auth()->user()->hasPermission('employees.validate')
+                    && $recordCompanyActive
                 )
                     <label class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">
                         <input
@@ -363,7 +384,7 @@
                                     class="rounded-xl border border-slate-200 bg-white p-4"
                                 >
                                     @csrf
-                                    <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800">
+                                    <button type="submit" @disabled(! $recordCompanyActive) class="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">
                                         Valider ce document
                                     </button>
                                 </form>
@@ -396,7 +417,7 @@
                                     class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900"
                                 >{{ old('reason') }}</textarea>
                                 @error('reason')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
-                                <button type="submit" class="mt-3 inline-flex min-h-10 items-center justify-center rounded-lg bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800">
+                                <button type="submit" @disabled(! $recordCompanyActive) class="mt-3 inline-flex min-h-10 items-center justify-center rounded-lg bg-red-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">
                                     Rejeter ce document
                                 </button>
                             </form>
@@ -458,6 +479,7 @@
                 'action' => route('gestionnaire.delegated.employees.documents.approve-selected', [$prestataire, $record]),
                 'description' => 'Sélectionnez uniquement les documents en attente de cet employé.',
                 'formId' => 'delegated-employee-document-form-'.$record->id,
+                'companyActive' => $recordCompanyActive,
             ])
         @endif
         @include('shared.company-document-version-history', [

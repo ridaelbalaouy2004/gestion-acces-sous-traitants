@@ -2274,7 +2274,7 @@ class DelegatedDossierManagementTest extends TestCase
             ->assertSee(route('gestionnaire.machinery.documents.download', [$machinery, $machineryDocument]), false)
             ->assertSee(route('gestionnaire.toolings.documents.preview', [$tooling, $toolingDocument]), false)
             ->assertSee(route('gestionnaire.toolings.documents.download', [$tooling, $toolingDocument]), false)
-            ->assertSee('Historique des versions des documents')
+            ->assertSee('Historique des versions et dates documentaires')
             ->assertSee('Date d’émission')
             ->assertSee('Ajouter un autre document');
 

@@ -105,7 +105,7 @@ class CompanyMachineryController extends Controller
     {
         $machinery = $this->accessibleSubmittedMachinery($request, $machinery);
         $machinery->load([
-            'company:id,name,prestataire_id,status',
+            'company:id,name,prestataire_id,status,is_active',
             'company.prestataire:id,name',
             'driver:id,first_name,last_name',
             'documents' => fn (Relation $query) => $query->visibleToManager(),

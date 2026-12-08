@@ -59,6 +59,9 @@
                     @default Brouillon @break
                 @endswitch
             </span>
+            <span class="inline-flex rounded-full px-3 py-1 text-xs font-semibold {{ $company->is_active ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-200 text-slate-700' }}">
+                {{ $company->is_active ? 'Entreprise active' : 'Entreprise désactivée' }}
+            </span>
         </div>
 
         <dl class="mt-5 grid gap-4 sm:grid-cols-2">
@@ -167,7 +170,7 @@
                     <form method="POST" action="{{ route('gestionnaire.companies.approve', $company) }}" data-confirm="Valider explicitement les informations de cette entreprise ?">
                         @csrf
                         @if ($approvalBlockers === [])
-                            <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700">
+                            <button type="submit" @disabled(! $company->is_active) class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">
                                 Valider les informations
                             </button>
                         @else
@@ -181,8 +184,8 @@
                     <form method="POST" action="{{ route('gestionnaire.companies.reject', $company) }}" data-confirm="Rejeter les informations de cette entreprise ?">
                         @csrf
                         <label for="company-rejection-reason" class="mb-1.5 block text-sm font-semibold text-slate-700">Motif du rejet des informations</label>
-                        <textarea id="company-rejection-reason" name="reason" rows="3" required minlength="10" maxlength="2000" class="form-control w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" placeholder="Expliquez les corrections attendues (10 caractères minimum).">{{ old('reason') }}</textarea>
-                        <button type="submit" class="mt-2 inline-flex min-h-10 items-center justify-center rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-700">
+                        <textarea id="company-rejection-reason" name="reason" rows="3" required minlength="10" maxlength="2000" @disabled(! $company->is_active) class="form-control w-full rounded-xl border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500" placeholder="Expliquez les corrections attendues (10 caractères minimum).">{{ old('reason') }}</textarea>
+                        <button type="submit" @disabled(! $company->is_active) class="mt-2 inline-flex min-h-10 items-center justify-center rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">
                             Rejeter les informations
                         </button>
                     </form>
@@ -196,6 +199,11 @@
             <h3 class="text-base font-semibold text-slate-900">Documents de l’entreprise</h3>
             <p class="mt-1 text-sm text-slate-600">Chaque document est examiné séparément, sans modifier les autres documents ni les informations de l’entreprise.</p>
         </div>
+        @if (! $company->is_active)
+            <div class="mt-4 rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700" role="status">
+                Entreprise désactivée : les validations et rejets sont suspendus. Réactivez l'entreprise pour reprendre ces opérations.
+            </div>
+        @endif
 
         <div class="mt-5 grid gap-4 lg:grid-cols-2">
             @forelse ($documentsForDisplay as $document)
@@ -210,6 +218,7 @@
                             auth()->user()->hasPermission('entreprises.validate')
                             && $document->getKey()
                             && $document->status === 'pending'
+                            && $company->is_active
                         )
                             <label class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700">
                                 <input
@@ -301,7 +310,7 @@
                             @if (auth()->user()->hasPermission('entreprises.validate'))
                                 <form method="POST" action="{{ route('gestionnaire.companies.documents.approve', ['company' => $company, 'document' => $document]) }}" data-confirm="Valider uniquement le document « {{ $document->label }} » ?">
                                     @csrf
-                                    <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700">
+                                    <button type="submit" @disabled(! $company->is_active) class="inline-flex min-h-10 items-center justify-center rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">
                                         Valider ce document
                                     </button>
                                 </form>
@@ -310,8 +319,8 @@
                                 <form method="POST" action="{{ route('gestionnaire.companies.documents.reject', ['company' => $company, 'document' => $document]) }}" data-confirm="Rejeter uniquement le document « {{ $document->label }} » ?">
                                     @csrf
                                     <label for="document-reason-{{ $document->id }}" class="mb-1.5 block text-xs font-semibold text-slate-700">Motif du rejet (obligatoire)</label>
-                                    <textarea id="document-reason-{{ $document->id }}" name="reason" rows="2" required minlength="10" maxlength="2000" class="form-control w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" placeholder="Expliquez les corrections attendues.">{{ old('reason') }}</textarea>
-                                    <button type="submit" class="mt-2 inline-flex min-h-9 items-center justify-center rounded-xl bg-red-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-700">
+                                    <textarea id="document-reason-{{ $document->id }}" name="reason" rows="2" required minlength="10" maxlength="2000" @disabled(! $company->is_active) class="form-control w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500" placeholder="Expliquez les corrections attendues.">{{ old('reason') }}</textarea>
+                                    <button type="submit" @disabled(! $company->is_active) class="mt-2 inline-flex min-h-9 items-center justify-center rounded-xl bg-red-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">
                                         Rejeter ce document
                                     </button>
                                 </form>
@@ -336,7 +345,7 @@
                 <button
                     id="validate-selected-documents"
                     type="submit"
-                    disabled
+                    @disabled(! $company->is_active)
                     class="inline-flex min-h-10 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
                 >
                     Valider la sélection (0)
@@ -364,6 +373,8 @@
                             @case('document_removed') Fichier courant retiré @break
                             @case('excel_import_prepared') Sélection Excel soumise à validation @break
                             @case('excel_import_completed') Données Excel importées @break
+                            @case('company_deactivated') Entreprise désactivée @break
+                            @case('company_activated') Entreprise réactivée @break
                             @default {{ $entry->action }} @break
                         @endswitch
                         @if ($entry->document)
@@ -400,6 +411,12 @@
             }
 
             const updateSelection = () => {
+                if ('{{ $company->is_active ? '1' : '0' }}' === '0') {
+                    submitButton.disabled = true;
+                    submitButton.textContent = 'Valider la sélection';
+                    return;
+                }
+
                 const count = checkboxes.filter((checkbox) => checkbox.checked).length;
                 submitButton.disabled = count === 0;
                 submitButton.textContent = `Valider la sélection (${count})`;

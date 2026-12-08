@@ -8,6 +8,11 @@
         $canAddRows = $canEdit && in_array($batch->status, ['pending', 'returned'], true);
     @endphp
     <section class="space-y-6">
+        @if (! $batch->company->is_active)
+            <div class="rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm font-medium text-slate-700" role="status">
+                Entreprise désactivée : les validations et rejets sont suspendus. Réactivez l'entreprise pour reprendre ces opérations.
+            </div>
+        @endif
         @if ($errors->any())
             <div class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
                 <p class="font-semibold">La ligne n’a pas pu être enregistrée :</p>
@@ -91,15 +96,15 @@
                         <form method="POST" action="{{ route('gestionnaire.employees.bulk.rows.approve', ['batch' => $batch, 'row' => $row, 'page' => $rows->currentPage()]) }}">
                             @csrf
                             <input type="hidden" name="page" value="{{ $rows->currentPage() }}">
-                            <button type="submit" @disabled($fieldErrors !== []) class="inline-flex min-h-10 items-center justify-center rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">Approuver la ligne</button>
+                            <button type="submit" @disabled($fieldErrors !== [] || ! $batch->company->is_active) class="inline-flex min-h-10 items-center justify-center rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">Approuver la ligne</button>
                         </form>
                         @if ($canReturn)
                             <form method="POST" action="{{ route('gestionnaire.employees.bulk.rows.return', ['batch' => $batch, 'row' => $row, 'page' => $rows->currentPage()]) }}" class="flex min-w-64 flex-1 flex-wrap items-center gap-2">
                                 @csrf
                                 <input type="hidden" name="page" value="{{ $rows->currentPage() }}">
                                 <label for="return-reason-{{ $row->id }}" class="sr-only">Motif du retour</label>
-                                <input id="return-reason-{{ $row->id }}" name="reason" required maxlength="5000" placeholder="Motif obligatoire du retour" class="min-h-10 min-w-56 flex-1 rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
-                                <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl border border-amber-300 bg-amber-50 px-4 text-sm font-semibold text-amber-900 hover:bg-amber-100">Retourner</button>
+                                <input id="return-reason-{{ $row->id }}" name="reason" required maxlength="5000" @disabled(! $batch->company->is_active) placeholder="Motif obligatoire du retour" class="min-h-10 min-w-56 flex-1 rounded-xl border border-slate-300 px-3 text-sm text-slate-900 disabled:bg-slate-100">
+                                <button type="submit" @disabled(! $batch->company->is_active) class="inline-flex min-h-10 items-center justify-center rounded-xl border border-amber-300 bg-amber-50 px-4 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-100 disabled:text-slate-500">Retourner</button>
                             </form>
                         @endif
                     </div>
@@ -108,8 +113,8 @@
                         @csrf
                         <input type="hidden" name="page" value="{{ $rows->currentPage() }}">
                         <label for="return-reason-{{ $row->id }}" class="sr-only">Motif du retour</label>
-                        <input id="return-reason-{{ $row->id }}" name="reason" required maxlength="5000" placeholder="Motif obligatoire du retour" class="min-h-10 min-w-56 flex-1 rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
-                        <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-xl border border-amber-300 bg-amber-50 px-4 text-sm font-semibold text-amber-900 hover:bg-amber-100">Retourner</button>
+                        <input id="return-reason-{{ $row->id }}" name="reason" required maxlength="5000" @disabled(! $batch->company->is_active) placeholder="Motif obligatoire du retour" class="min-h-10 min-w-56 flex-1 rounded-xl border border-slate-300 px-3 text-sm text-slate-900 disabled:bg-slate-100">
+                        <button type="submit" @disabled(! $batch->company->is_active) class="inline-flex min-h-10 items-center justify-center rounded-xl border border-amber-300 bg-amber-50 px-4 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:border-slate-300 disabled:bg-slate-100 disabled:text-slate-500">Retourner</button>
                     </form>
                 @endif
 
