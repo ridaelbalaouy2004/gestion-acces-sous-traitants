@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Gestionnaire;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\DashboardController;
 use App\Mail\RequiredDocumentsGuide;
+use App\Models\SharedRequiredDocumentsGuide;
 use App\Models\User;
 use App\Services\SharedRequiredDocumentsGuideService;
 use Illuminate\Http\RedirectResponse;
@@ -23,22 +24,31 @@ use Throwable;
 
 class RequiredDocumentsGuideController extends Controller
 {
+    private const MAX_BULK_RECIPIENTS = 15;
+
     public function index(Request $request, SharedRequiredDocumentsGuideService $guideService): View
     {
         $manager = $this->manager($request);
         $guide = $guideService->current();
         $canManageGuide = $manager->isPrimaryManager();
+        $guideAvailable = $this->guideIsAvailable($guide, $guideService, $manager);
 
         return view('gestionnaire.guides.required-documents', $this->managerViewData([
             'guide' => $guide,
-            'guideAvailable' => $guide !== null && $guideService->exists($guide),
+            'guideAvailable' => $guideAvailable,
             'canUploadGuide' => $canManageGuide,
             'canDeleteGuide' => $canManageGuide,
             'prestataires' => $manager->accessiblePrestataires()
                 ->orderBy('name')
                 ->orderBy('id')
                 ->get(['users.id', 'users.name', 'users.email']),
+            'bulkPrestataires' => $manager->accessiblePrestataires()
+                ->orderBy('name')
+                ->orderBy('id')
+                ->paginate(self::MAX_BULK_RECIPIENTS, ['users.id', 'users.name', 'users.email'], 'guide_page')
+                ->withQueryString(),
             'sendToken' => Str::random(64),
+            'bulkSendToken' => Str::random(64),
             'defaultSubject' => RequiredDocumentsGuide::DEFAULT_SUBJECT,
             'defaultMessage' => RequiredDocumentsGuide::DEFAULT_MESSAGE,
         ]));
@@ -152,6 +162,174 @@ class RequiredDocumentsGuideController extends Controller
         return $this->send($request, $manager, $prestataire, $guideService, 'gestionnaire.guides.required-documents.index');
     }
 
+    public function sendToMultiplePrestataires(
+        Request $request,
+        SharedRequiredDocumentsGuideService $guideService,
+    ): RedirectResponse {
+        $manager = $this->manager($request);
+        $validated = $request->validate([
+            'prestataire_ids' => ['required', 'array', 'min:1', 'max:'.self::MAX_BULK_RECIPIENTS],
+            'prestataire_ids.*' => ['required', 'integer', 'distinct', Rule::exists('users', 'id')],
+            'send_token' => ['required', 'string', 'size:64'],
+            'confirmed' => ['accepted'],
+        ], [
+            'prestataire_ids.required' => 'Sélectionnez au moins un Prestataire.',
+            'prestataire_ids.array' => 'La sélection des Prestataires est invalide.',
+            'prestataire_ids.min' => 'Sélectionnez au moins un Prestataire.',
+            'prestataire_ids.max' => 'Vous pouvez sélectionner au maximum '.self::MAX_BULK_RECIPIENTS.' Prestataires à la fois.',
+            'prestataire_ids.*.integer' => 'Un Prestataire sélectionné est invalide.',
+            'prestataire_ids.*.distinct' => 'Un Prestataire ne peut apparaître qu’une seule fois dans la sélection.',
+            'prestataire_ids.*.exists' => 'Un Prestataire sélectionné n’existe pas.',
+            'send_token.required' => 'Rechargez la page avant de renvoyer le Guide.',
+            'confirmed.accepted' => 'Confirmez l’envoi du Guide avant de continuer.',
+        ]);
+        $prestataireIds = array_map('intval', $validated['prestataire_ids']);
+        $accessiblePrestataires = $manager->accessiblePrestataires()
+            ->whereIn('users.id', $prestataireIds)
+            ->get(['users.id', 'users.name', 'users.email'])
+            ->keyBy(fn (User $prestataire): int => (int) $prestataire->getKey());
+
+        abort_unless($accessiblePrestataires->count() === count($prestataireIds), 404);
+
+        $prestataires = [];
+
+        foreach ($prestataireIds as $prestataireId) {
+            $prestataire = $accessiblePrestataires->get($prestataireId);
+            abort_unless($prestataire instanceof User, 404);
+            $prestataires[] = $prestataire;
+        }
+
+        $guide = $guideService->current();
+
+        if (! $this->guideIsAvailable($guide, $guideService, $manager)) {
+            return to_route('gestionnaire.guides.required-documents.index')
+                ->withErrors(['guide' => 'Aucun Guide Word disponible ne peut être envoyé.']);
+        }
+
+        $eligibleRecipients = [];
+        $invalidEmails = [];
+        $duplicateEmails = [];
+        $seenEmails = [];
+
+        foreach ($prestataires as $prestataire) {
+            $email = trim($prestataire->email);
+
+            if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+                $invalidEmails[] = [
+                    'name' => $prestataire->name,
+                    'reason' => 'Aucune adresse e-mail valide n’est enregistrée.',
+                ];
+
+                continue;
+            }
+
+            $normalizedEmail = mb_strtolower($email);
+
+            if (isset($seenEmails[$normalizedEmail])) {
+                $duplicateEmails[] = [
+                    'name' => $prestataire->name,
+                    'reason' => 'Cette adresse a déjà été retenue pour cette opération.',
+                ];
+
+                continue;
+            }
+
+            $seenEmails[$normalizedEmail] = true;
+            $eligibleRecipients[] = [
+                'prestataire' => $prestataire,
+                'email' => $email,
+            ];
+        }
+
+        $summary = [
+            'sentCount' => 0,
+            'failures' => [],
+            'invalidEmails' => $invalidEmails,
+            'duplicateEmails' => $duplicateEmails,
+        ];
+        $configurationError = $this->mailConfigurationError();
+
+        if ($configurationError !== null) {
+            foreach ($eligibleRecipients as $recipient) {
+                $summary['failures'][] = [
+                    'name' => $recipient['prestataire']->name,
+                    'reason' => $configurationError,
+                ];
+            }
+
+            Log::warning('Aucun Guide partagé n’a été envoyé : configuration de messagerie incomplète.', [
+                'manager_id' => $manager->getKey(),
+                'recipient_count' => count($eligibleRecipients),
+                'result' => 'mail_configuration_missing',
+            ]);
+
+            return to_route('gestionnaire.guides.required-documents.index')
+                ->with('bulkGuideSummary', $summary);
+        }
+
+        $cacheKey = 'required-documents-guide-bulk-send:'.hash('sha256', $validated['send_token']);
+
+        if (! Cache::add($cacheKey, true, now()->addMinutes(10))) {
+            return to_route('gestionnaire.guides.required-documents.index')
+                ->withErrors([
+                    'guide' => 'Cette demande d’envoi a déjà été traitée. Rechargez la page pour effectuer un nouvel envoi.',
+                ]);
+        }
+
+        try {
+            $guideContents = $guideService->contents($guide);
+        } catch (Throwable $exception) {
+            Log::error('Le fichier du Guide partagé n’a pas pu être lu avant envoi multiple.', [
+                'manager_id' => $manager->getKey(),
+                'exception' => $exception::class,
+            ]);
+
+            return to_route('gestionnaire.guides.required-documents.index')
+                ->withErrors([
+                    'guide' => 'Le fichier du Guide est actuellement indisponible. Aucun e-mail n’a été envoyé.',
+                ]);
+        }
+
+        foreach ($eligibleRecipients as $recipient) {
+            $prestataire = $recipient['prestataire'];
+
+            try {
+                $this->deliverGuideEmail(
+                    $recipient['email'],
+                    RequiredDocumentsGuide::DEFAULT_SUBJECT,
+                    RequiredDocumentsGuide::DEFAULT_MESSAGE,
+                    $guide->file_name,
+                    $guideContents,
+                );
+            } catch (Throwable $exception) {
+                Log::error('L’envoi du Guide partagé par e-mail a échoué.', [
+                    'manager_id' => $manager->getKey(),
+                    'prestataire_id' => $prestataire->getKey(),
+                    'result' => 'mail_delivery_failed',
+                    'exception' => $exception::class,
+                ]);
+                $summary['failures'][] = [
+                    'name' => $prestataire->name,
+                    'reason' => 'L’envoi a échoué. Vérifiez la configuration de la messagerie et réessayez.',
+                ];
+
+                continue;
+            }
+
+            $summary['sentCount']++;
+
+            Log::info('Guide des documents requis envoyé au Prestataire.', [
+                'manager_id' => $manager->getKey(),
+                'prestataire_id' => $prestataire->getKey(),
+                'result' => 'sent',
+                'bulk' => true,
+            ]);
+        }
+
+        return to_route('gestionnaire.guides.required-documents.index')
+            ->with('bulkGuideSummary', $summary);
+    }
+
     public function sendToPrestataire(
         Request $request,
         User $prestataire,
@@ -233,12 +411,13 @@ class RequiredDocumentsGuideController extends Controller
         }
 
         try {
-            Mail::to($prestataire->email)->send(new RequiredDocumentsGuide(
+            $this->deliverGuideEmail(
+                $prestataire->email,
                 $validated['subject'],
                 $validated['message'],
                 $guide->file_name,
                 $guideContents,
-            ));
+            );
         } catch (Throwable $exception) {
             Log::error('L’envoi du Guide partagé par e-mail a échoué.', [
                 'manager_id' => $manager->getKey(),
@@ -262,6 +441,21 @@ class RequiredDocumentsGuideController extends Controller
             ->with('status', 'Le Guide a été envoyé par e-mail au Prestataire.');
     }
 
+    private function deliverGuideEmail(
+        string $recipientEmail,
+        string $subject,
+        string $message,
+        string $fileName,
+        string $guideContents,
+    ): void {
+        Mail::to($recipientEmail)->send(new RequiredDocumentsGuide(
+            $subject,
+            $message,
+            $fileName,
+            $guideContents,
+        ));
+    }
+
     private function download(SharedRequiredDocumentsGuideService $guideService): StreamedResponse
     {
         $guide = $guideService->current();
@@ -281,6 +475,27 @@ class RequiredDocumentsGuideController extends Controller
                 && $manager->accessiblePrestataires()->whereKey($prestataire->getKey())->exists(),
             404,
         );
+    }
+
+    private function guideIsAvailable(
+        ?SharedRequiredDocumentsGuide $guide,
+        SharedRequiredDocumentsGuideService $guideService,
+        User $manager,
+    ): bool {
+        if ($guide === null) {
+            return false;
+        }
+
+        try {
+            return $guideService->exists($guide);
+        } catch (Throwable $exception) {
+            Log::error('La disponibilité du Guide partagé n’a pas pu être vérifiée.', [
+                'manager_id' => $manager->getKey(),
+                'exception' => $exception::class,
+            ]);
+
+            return false;
+        }
     }
 
     private function manager(Request $request): User

@@ -111,4 +111,123 @@
             @endif
         </section>
     @endif
+
+    @php($oldPrestataireIds = array_map('strval', (array) old('prestataire_ids', [])))
+    @php($bulkGuideSummary = session('bulkGuideSummary'))
+
+    @if (is_array($bulkGuideSummary))
+        <section class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" role="status" aria-label="Résumé de l’envoi du Guide">
+            <h3 class="text-base font-semibold text-slate-900">Résultat de l’envoi du Guide</h3>
+            <p class="mt-1 text-sm text-slate-700">
+                {{ $bulkGuideSummary['sentCount'] }} e-mail(s) envoyé(s),
+                {{ count($bulkGuideSummary['failures']) }} échec(s),
+                {{ count($bulkGuideSummary['invalidEmails']) }} adresse(s) invalide(s),
+                {{ count($bulkGuideSummary['duplicateEmails']) }} doublon(s) ignoré(s).
+            </p>
+            @foreach ([
+                'Échecs' => $bulkGuideSummary['failures'],
+                'Prestataires sans adresse e-mail valide' => $bulkGuideSummary['invalidEmails'],
+                'Adresses en doublon ignorées' => $bulkGuideSummary['duplicateEmails'],
+            ] as $groupLabel => $results)
+                @if ($results !== [])
+                    <div class="mt-3">
+                        <h4 class="text-sm font-semibold text-slate-800">{{ $groupLabel }}</h4>
+                        <ul class="mt-1 list-inside list-disc space-y-1 text-sm text-slate-600">
+                            @foreach ($results as $result)
+                                <li>{{ $result['name'] }} — {{ $result['reason'] }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+            @endforeach
+        </section>
+    @endif
+
+    <section class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="send-shared-guide-bulk-title">
+        <h3 id="send-shared-guide-bulk-title" class="text-base font-semibold text-slate-900">Envoyer le Guide à plusieurs Prestataires</h3>
+        <p class="mt-1 text-sm text-slate-600">La liste contient uniquement les Prestataires accessibles. Sélectionnez jusqu’à 15 destinataires par envoi.</p>
+
+        @unless ($guideAvailable)
+            <p class="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="alert">
+                Le Guide Word est absent ou indisponible dans le stockage privé. Aucun e-mail ne peut être envoyé.
+            </p>
+        @endunless
+
+        @if ($bulkPrestataires->isEmpty())
+            <p class="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">Aucun Prestataire accessible n’est disponible pour l’envoi.</p>
+        @else
+            <form
+                id="bulk-guide-email-form"
+                method="POST"
+                action="{{ route('gestionnaire.prestataires.guide.send-bulk') }}"
+                class="mt-5"
+                data-guide-email-form
+                data-bulk-guide-form
+                data-guide-available="{{ $guideAvailable ? 'true' : 'false' }}"
+                data-confirmation-dialog="bulk-guide-send-confirmation"
+            >
+                @csrf
+                <input type="hidden" name="send_token" value="{{ $bulkSendToken }}">
+                <input type="hidden" name="confirmed" value="0" data-guide-email-confirmed>
+
+                <div class="mb-4 flex flex-col gap-3 rounded-xl bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-5">
+                        <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
+                            <input
+                                type="checkbox"
+                                data-guide-select-all
+                                aria-label="Sélectionner tout sur cette page"
+                                @disabled(! $guideAvailable)
+                                class="rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+                            >
+                            <span>Sélectionner tout</span>
+                        </label>
+                        <p class="text-sm font-semibold text-slate-800">
+                            <span data-guide-selected-count>0</span> Prestataire(s) sélectionné(s)
+                        </p>
+                    </div>
+                    <button
+                        type="submit"
+                        data-guide-email-submit
+                        disabled
+                        class="inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+                    >
+                        Envoyer le Guide aux Prestataires sélectionnés
+                    </button>
+                </div>
+
+                <ul class="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                    @foreach ($bulkPrestataires as $prestataire)
+                        <li class="px-4 py-3">
+                            <label class="flex items-start gap-3">
+                                <input
+                                    type="checkbox"
+                                    name="prestataire_ids[]"
+                                    value="{{ $prestataire->getKey() }}"
+                                    data-guide-recipient-checkbox
+                                    aria-label="Sélectionner {{ $prestataire->name }}"
+                                    @checked(in_array((string) $prestataire->getKey(), $oldPrestataireIds, true))
+                                    @disabled(! $guideAvailable)
+                                    class="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+                                >
+                                <span class="min-w-0">
+                                    <span class="block text-sm font-semibold text-slate-800">{{ $prestataire->name }}</span>
+                                    <span class="block break-all text-sm text-slate-600">{{ $prestataire->email ?: 'Adresse e-mail non renseignée' }}</span>
+                                </span>
+                            </label>
+                        </li>
+                    @endforeach
+                </ul>
+            </form>
+
+            @include('shared.guide-email-confirmation', [
+                'dialogId' => 'bulk-guide-send-confirmation',
+                'confirmationMessage' => 'Le Guide sera envoyé individuellement à chaque Prestataire sélectionné. Confirmer l’opération ?',
+            ])
+
+            <div class="mt-4">
+                {{ $bulkPrestataires->links() }}
+            </div>
+        @endif
+    </section>
 @endsection

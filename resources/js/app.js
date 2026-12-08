@@ -1,6 +1,7 @@
 //
 
 import { initializeFileDropzones } from './file-dropzone.js';
+import { initializeGuideSelection } from './guide-selection.js';
 import { initializeNavigationContext } from './navigation-context.js';
 
 initializeFileDropzones();
@@ -149,6 +150,31 @@ document.querySelectorAll('form[data-guide-email-form]').forEach((form) => {
         confirmButton.disabled = false;
     });
 });
+
+const bulkGuideForm = document.querySelector('[data-bulk-guide-form]');
+
+if (bulkGuideForm instanceof HTMLFormElement) {
+    const recipientCheckboxes = Array.from(document.querySelectorAll('[data-guide-recipient-checkbox]'))
+        .filter((checkbox) => checkbox instanceof HTMLInputElement);
+    const selectAllCheckbox = document.querySelector('[data-guide-select-all]');
+    const selectedCount = document.querySelector('[data-guide-selected-count]');
+    const submitButton = bulkGuideForm.querySelector('[data-guide-email-submit]');
+    const guideAvailable = bulkGuideForm.dataset.guideAvailable === 'true';
+
+    if (
+        selectAllCheckbox instanceof HTMLInputElement
+        && selectedCount instanceof HTMLElement
+        && submitButton instanceof HTMLButtonElement
+    ) {
+        initializeGuideSelection({
+            recipientCheckboxes,
+            selectAllCheckbox,
+            selectedCount,
+            submitButton,
+            guideAvailable,
+        });
+    }
+}
 
 const excelImportModal = document.querySelector('[data-excel-import-modal]');
 

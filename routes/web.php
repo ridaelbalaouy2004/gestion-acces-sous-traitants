@@ -330,6 +330,9 @@ Route::middleware([
             ->middlewareFor(['index', 'show'], 'manager.permission:prestataires.view')
             ->middlewareFor(['create', 'store'], 'manager.permission:prestataires.create')
             ->middlewareFor(['edit', 'update'], 'manager.permission:prestataires.update');
+        Route::post('/prestataires/guide/email-multiple', [RequiredDocumentsGuideController::class, 'sendToMultiplePrestataires'])
+            ->middleware('manager.permission:prestataires.view')
+            ->name('prestataires.guide.send-bulk');
         Route::get('/prestataires/{prestataire}/guide.docx', [RequiredDocumentsGuideController::class, 'downloadForPrestataire'])
             ->whereNumber('prestataire')
             ->middleware('manager.permission:prestataires.view')
