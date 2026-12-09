@@ -9,9 +9,11 @@ use App\Models\Company;
 use App\Models\CompanyEmployee;
 use App\Models\CompanyEmployeeDocument;
 use App\Models\CompanyEmployeeDocumentVersion;
+use App\Models\CompanyEmployeeTraining;
 use App\Models\User;
 use App\Notifications\CompanyEmployeeWorkflowNotification;
 use App\Services\DocumentApprovalAuthorization;
+use App\Services\DocumentExpirationAlertService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -25,7 +27,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CompanyEmployeeController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, DocumentExpirationAlertService $expirationAlertService): View
     {
         $manager = $this->currentManager($request);
         $accessiblePrestataireIds = $manager->accessiblePrestataires()->pluck('users.id')->all();
@@ -61,7 +63,7 @@ class CompanyEmployeeController extends Controller
             ->count();
 
         $employeeQuery
-            ->with(['company:id,name,prestataire_id', 'company.prestataire:id,name'])
+            ->with(['company:id,name,prestataire_id', 'company.prestataire:id,name', 'documents.currentVersion'])
             ->when(
                 $request->user()->hasPermission('machinery.view'),
                 fn (Builder $query) => $query->with([
@@ -92,9 +94,11 @@ class CompanyEmployeeController extends Controller
         $accessibleCompanies = Company::query()
             ->visibleToManager()
             ->whereIn('prestataire_id', $accessiblePrestataireIds);
+        $employees = $employeeQuery->paginate(15)->withQueryString();
 
         return $this->page('gestionnaire.employees.index', [
-            'employees' => $employeeQuery->paginate(15)->withQueryString(),
+            'employees' => $employees,
+            'expirationAlerts' => $expirationAlertService->forEntities($employees),
             'employeeCount' => $employeeCount,
             'prestataires' => $manager->accessiblePrestataires()->orderBy('name')->get(['id', 'name']),
             'companies' => $accessibleCompanies->orderBy('name')->get(['id', 'name', 'prestataire_id']),
@@ -108,8 +112,11 @@ class CompanyEmployeeController extends Controller
         ]);
     }
 
-    public function show(Request $request, CompanyEmployee $employee): View
-    {
+    public function show(
+        Request $request,
+        CompanyEmployee $employee,
+        DocumentExpirationAlertService $expirationAlertService,
+    ): View {
         $employee = $this->accessibleSubmittedEmployee($request, $employee);
         $employee->load([
             'company:id,name,prestataire_id,status,is_active',
@@ -137,6 +144,11 @@ class CompanyEmployeeController extends Controller
         return $this->page('gestionnaire.employees.show', [
             'employee' => $employee,
             'documentsForDisplay' => $employee->documents,
+            'expirationAlertsByDocument' => $expirationAlertService->forDocumentsById($employee->documents),
+            'trainingExpirationAlerts' => $employee->trainings
+                ->mapWithKeys(fn (CompanyEmployeeTraining $training): array => [
+                    $training->getKey() => $expirationAlertService->forTraining($training),
+                ]),
             'requiredDocumentTypes' => CompanyEmployeeDocument::requiredTypes(),
             'optionalDocumentTypes' => CompanyEmployeeDocument::optionalTypes(),
             'approvalBlockers' => $employee->approvalBlockers(),

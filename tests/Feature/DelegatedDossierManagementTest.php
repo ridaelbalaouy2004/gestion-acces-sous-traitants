@@ -2456,6 +2456,129 @@ class DelegatedDossierManagementTest extends TestCase
         $this->assertDatabaseMissing('companies', ['name' => 'Non autorisée']);
     }
 
+    public function test_delegated_workspace_shows_document_alerts_without_leaking_other_provider_documents(): void
+    {
+        $this->travelTo('2026-12-08 10:00:00');
+        $manager = $this->primaryManager();
+        $prestataire = $this->userWithRole('prestataire', ['name' => 'Prestataire avec alertes']);
+        $company = $this->company($prestataire, 'Entreprise avec alertes');
+        $company->update(['status' => Company::STATUS_VALIDATED]);
+        $company->documents()
+            ->where('type', CompanyDocument::TYPE_ASSURANCE_AT)
+            ->firstOrFail()
+            ->update(['status' => CompanyDocument::STATUS_VALIDATED]);
+        $this->addExpiringDocumentVersion(
+            $company->documents()->where('type', CompanyDocument::TYPE_ASSURANCE_AT)->firstOrFail(),
+            today()->addDays(7)->toDateString(),
+        );
+
+        $employee = $company->employees()->create([
+            'first_name' => 'Salma',
+            'last_name' => 'Employée',
+            'status' => CompanyEmployee::STATUS_VALIDATED,
+        ]);
+        $this->createEmployeeDocuments($employee);
+        $employeeDocument = $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_CIN)->firstOrFail();
+        $employeeDocument->update(['status' => CompanyEmployeeDocument::STATUS_VALIDATED]);
+        $this->addExpiringDocumentVersion($employeeDocument, today()->addDay()->toDateString());
+
+        $machinery = $company->machinery()->create([
+            'designation' => 'Engin délégué',
+            'category' => 'Terrassement',
+            'status' => CompanyMachinery::STATUS_VALIDATED,
+        ]);
+        $machineryDocument = $machinery->documents()->create([
+            'type' => CompanyMachineryDocument::TYPE_TECHNICAL_INSPECTION,
+            'label' => CompanyMachineryDocument::labelForType(CompanyMachineryDocument::TYPE_TECHNICAL_INSPECTION),
+            'status' => CompanyMachineryDocument::STATUS_VALIDATED,
+        ]);
+        $this->addExpiringDocumentVersion($machineryDocument, today()->toDateString());
+
+        $tooling = $company->toolings()->create([
+            'designation' => 'Outillage délégué',
+            'category' => 'Mesure',
+            'quantity' => 1,
+            'status' => CompanyTooling::STATUS_VALIDATED,
+        ]);
+        $toolingDocument = $tooling->documents()->create([
+            'type' => CompanyToolingDocument::TYPE_INSPECTION_CERTIFICATE,
+            'label' => CompanyToolingDocument::labelForType(CompanyToolingDocument::TYPE_INSPECTION_CERTIFICATE),
+            'status' => CompanyToolingDocument::STATUS_VALIDATED,
+        ]);
+        $this->addExpiringDocumentVersion($toolingDocument, today()->subDay()->toDateString());
+
+        $otherPrestataire = $this->userWithRole('prestataire', ['name' => 'Prestataire hors périmètre']);
+        $otherCompany = $this->company($otherPrestataire, 'Entreprise hors périmètre');
+        $otherDocument = $otherCompany->documents()
+            ->where('type', CompanyDocument::TYPE_ASSURANCE_RC)
+            ->firstOrFail();
+        $otherDocument->update(['status' => CompanyDocument::STATUS_VALIDATED]);
+        $this->addExpiringDocumentVersion($otherDocument, today()->addDay()->toDateString());
+
+        $this->actingAs($manager)
+            ->get(route('gestionnaire.delegated.show', $prestataire))
+            ->assertOk()
+            ->assertSee('Entreprise avec alertes')
+            ->assertSee('7 jours avant expiration')
+            ->assertSee('Assurance AT')
+            ->assertDontSee('<span class="block text-slate-600">Assurance RC</span>', false)
+            ->assertDontSee('Exp. :');
+
+        $this->get(route('gestionnaire.delegated.companies.show', [$prestataire, $company]))
+            ->assertOk()
+            ->assertSee('Assurance AT')
+            ->assertSee('CIN')
+            ->assertSee('Visite technique')
+            ->assertSee('Certificat de contrôle')
+            ->assertDontSee('<span class="block text-slate-600">Assurance RC</span>', false)
+            ->assertDontSee('Exp. :');
+
+        $this->get(route('gestionnaire.delegated.companies.show', [$prestataire, $otherCompany]))
+            ->assertNotFound();
+
+        $secondaryManager = $this->userWithRole('gestionnaire');
+        $secondaryManager->assignedPrestataires()->attach($prestataire, ['assigned_by' => $secondaryManager->getKey()]);
+        $secondaryManager->permissions()->attach(
+            Permission::query()->where('name', 'entreprises.view')->firstOrFail(),
+        );
+
+        $this->actingAs($secondaryManager)
+            ->get(route('gestionnaire.companies.index'))
+            ->assertOk()
+            ->assertSee('Assurance AT')
+            ->assertDontSee('<span class="block text-slate-600">Assurance RC</span>', false)
+            ->assertDontSee('Exp. :');
+
+        $this->get(route('gestionnaire.companies.show', $otherCompany))
+            ->assertNotFound();
+
+        $this->get(route('gestionnaire.delegated.show', $prestataire))
+            ->assertForbidden();
+    }
+
+    private function addExpiringDocumentVersion(
+        CompanyDocument|CompanyEmployeeDocument|CompanyMachineryDocument|CompanyToolingDocument $document,
+        string $expiresAt,
+    ): void {
+        $fileName = $document->type.'.pdf';
+        $filePath = 'expiration-alerts/'.$document->getKey().'/'.$fileName;
+        $document->update([
+            'file_name' => $fileName,
+            'file_path' => $filePath,
+            'mime_type' => 'application/pdf',
+            'expires_at' => $expiresAt,
+        ]);
+        $document->versions()->create([
+            'version' => 1,
+            'file_name' => $fileName,
+            'file_path' => $filePath,
+            'mime_type' => 'application/pdf',
+            'uploaded_at' => now(),
+            'expires_at' => $expiresAt,
+            'is_current' => true,
+        ]);
+    }
+
     private function primaryManager(): User
     {
         $manager = $this->userWithRole('gestionnaire');

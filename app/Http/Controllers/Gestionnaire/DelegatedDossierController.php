@@ -21,6 +21,7 @@ use App\Notifications\CompanyMachineryWorkflowNotification;
 use App\Notifications\CompanyToolingWorkflowNotification;
 use App\Services\CompanyBulkEntryEmployeeDocumentPreviewService;
 use App\Services\CompanyListImportService;
+use App\Services\DocumentExpirationAlertService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -136,16 +137,21 @@ class DelegatedDossierController extends Controller
         ]));
     }
 
-    public function show(Request $request, User $prestataire): View
-    {
+    public function show(
+        Request $request,
+        User $prestataire,
+        DocumentExpirationAlertService $expirationAlertService,
+    ): View {
         $prestataire = $this->accessiblePrestataire($request, $prestataire);
         $companies = $prestataire->companies()
+            ->with('documents.currentVersion')
             ->orderBy('name')
             ->get();
 
         return view('gestionnaire.delegated.show', $this->managerViewData([
             'prestataire' => $prestataire,
             'companies' => $companies,
+            'expirationAlerts' => $expirationAlertService->forEntities($companies),
         ]));
     }
 
@@ -155,6 +161,7 @@ class DelegatedDossierController extends Controller
         Company $company,
         CompanyListImportService $importService,
         CompanyBulkEntryEmployeeDocumentPreviewService $employeePreviewService,
+        DocumentExpirationAlertService $expirationAlertService,
     ): View {
         $prestataire = $this->accessiblePrestataire($request, $prestataire);
         $company = $this->ownedCompany($prestataire, $company);
@@ -220,11 +227,31 @@ class DelegatedDossierController extends Controller
                         'status' => CompanyEmployeeDocument::STATUS_DRAFT,
                     ])));
         });
+        $companyDocumentExpirationAlerts = $expirationAlertService->forDocumentsById($company->documents);
+        $employeeDocumentExpirationAlerts = $company->employees
+            ->mapWithKeys(fn (CompanyEmployee $employee): array => [
+                $employee->getKey() => $expirationAlertService->forDocumentsById($employee->documents),
+            ])
+            ->all();
+        $machineryDocumentExpirationAlerts = $company->machinery
+            ->mapWithKeys(fn (CompanyMachinery $machinery): array => [
+                $machinery->getKey() => $expirationAlertService->forDocumentsById($machinery->documents),
+            ])
+            ->all();
+        $toolingDocumentExpirationAlerts = $company->toolings
+            ->mapWithKeys(fn (CompanyTooling $tooling): array => [
+                $tooling->getKey() => $expirationAlertService->forDocumentsById($tooling->documents),
+            ])
+            ->all();
 
         return view('gestionnaire.delegated.company', $this->managerViewData([
             'prestataire' => $prestataire,
             'company' => $company,
             'companies' => collect([$company]),
+            'companyDocumentExpirationAlerts' => $companyDocumentExpirationAlerts,
+            'employeeDocumentExpirationAlerts' => $employeeDocumentExpirationAlerts,
+            'machineryDocumentExpirationAlerts' => $machineryDocumentExpirationAlerts,
+            'toolingDocumentExpirationAlerts' => $toolingDocumentExpirationAlerts,
             'employeeBulkEntryPreviewRows' => $employeeBulkEntryPreviewRows,
             'employeeBulkEntryPreviewColumns' => $employeePreviewService->columns(),
             'excelDataDocumentIds' => $excelDataDocumentIds,

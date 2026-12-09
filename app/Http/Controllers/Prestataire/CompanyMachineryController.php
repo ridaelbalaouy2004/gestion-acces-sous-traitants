@@ -12,6 +12,7 @@ use App\Models\CompanyMachineryDocument;
 use App\Models\CompanyMachineryDocumentVersion;
 use App\Models\User;
 use App\Notifications\CompanyMachineryWorkflowNotification;
+use App\Services\DocumentExpirationAlertService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -29,7 +30,7 @@ use Throwable;
 
 class CompanyMachineryController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, DocumentExpirationAlertService $expirationAlertService): View
     {
         $prestataire = $this->currentPrestataire($request);
         $filters = $request->validate([
@@ -49,7 +50,7 @@ class CompanyMachineryController extends Controller
             ->count();
 
         $machineryQuery
-            ->with(['company:id,name', 'driver:id,first_name,last_name'])
+            ->with(['company:id,name', 'driver:id,first_name,last_name', 'documents.currentVersion'])
             ->when(isset($filters['company_id']), fn (Builder $query) => $query->where('company_id', $filters['company_id']))
             ->when(isset($filters['status']), fn (Builder $query) => $query->where('status', $filters['status']))
             ->when(isset($filters['category']) && $filters['category'] !== '', fn (Builder $query) => $query->where('category', $filters['category']))
@@ -67,8 +68,11 @@ class CompanyMachineryController extends Controller
             ->orderByDesc('submitted_at')
             ->orderByDesc('id');
 
+        $machineryItems = $machineryQuery->paginate(15)->withQueryString();
+
         return $this->page('prestataire.machinery.index', [
-            'machineryItems' => $machineryQuery->paginate(15)->withQueryString(),
+            'machineryItems' => $machineryItems,
+            'expirationAlerts' => $expirationAlertService->forEntities($machineryItems),
             'machineryCount' => $machineryCount,
             'companies' => $prestataire->companies()->orderBy('name')->get(['id', 'name']),
             'categories' => (clone $machineryQuery)
@@ -159,8 +163,11 @@ class CompanyMachineryController extends Controller
             ->with('status', 'La fiche engin a été créée.');
     }
 
-    public function show(Request $request, CompanyMachinery $machinery): View
-    {
+    public function show(
+        Request $request,
+        CompanyMachinery $machinery,
+        DocumentExpirationAlertService $expirationAlertService,
+    ): View {
         $machinery = $this->ownedMachinery($request, $machinery);
         $machinery->load([
             'company:id,name,prestataire_id',
@@ -174,6 +181,7 @@ class CompanyMachineryController extends Controller
 
         return $this->page('prestataire.machinery.show', [
             'machinery' => $machinery,
+            'expirationAlertsByDocument' => $expirationAlertService->forDocumentsById($machinery->documents),
             'missingRequiredDocuments' => $this->missingRequiredDocuments($machinery),
         ]);
     }

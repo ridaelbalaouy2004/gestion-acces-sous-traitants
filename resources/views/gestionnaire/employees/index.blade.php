@@ -97,7 +97,10 @@
                                         <span class="mt-1 block max-w-64 whitespace-normal text-xs text-slate-500">{{ $employee->drivenMachinery->pluck('designation')->join(', ') }}</span>
                                     @endif
                                     </td>
-                                    <td class="whitespace-nowrap px-5 py-4 text-sm">@include('shared.company-employees.status', ['status' => $employee->status, 'managerCompaniesPageStyle' => true])</td>
+                                    <td class="px-5 py-4 text-sm">
+                                        @include('shared.company-employees.status', ['status' => $employee->status, 'managerCompaniesPageStyle' => true])
+                                        @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$employee->getKey()] ?? []])
+                                    </td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $employee->company->prestataire->name }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $employee->company->name }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $employee->position ?: 'Fonction à compléter' }}</td>

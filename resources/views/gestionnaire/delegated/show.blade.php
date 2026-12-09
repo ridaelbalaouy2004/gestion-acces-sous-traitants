@@ -82,6 +82,7 @@
                                             <h2 class="break-words text-lg font-bold text-slate-950">{{ $company->name }}</h2>
                                             <span class="inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold {{ $statusClasses }}">{{ $statusLabel }}</span>
                                         </div>
+                                        @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$company->getKey()] ?? []])
                                         @if ($company->activity || $company->assignment)
                                             <p class="mt-1 break-words text-sm text-slate-600">
                                                 @if ($company->activity)

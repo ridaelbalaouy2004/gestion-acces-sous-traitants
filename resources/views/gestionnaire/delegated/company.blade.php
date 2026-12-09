@@ -248,6 +248,7 @@
                             'record' => $company,
                             'prestataire' => $prestataire,
                             'kind' => 'company',
+                            'expirationAlerts' => $companyDocumentExpirationAlerts,
                             'uploadRoute' => 'gestionnaire.delegated.companies.documents.store',
                             'downloadRoute' => 'gestionnaire.companies.documents.download',
                         ])
@@ -314,6 +315,7 @@
                                         'record' => $employee,
                                         'prestataire' => $prestataire,
                                         'kind' => 'employee',
+                                        'expirationAlerts' => $employeeDocumentExpirationAlerts[$employee->getKey()] ?? [],
                                         'uploadRoute' => 'gestionnaire.delegated.employees.documents.store',
                                         'downloadRoute' => 'gestionnaire.employees.documents.download',
                                     ])
@@ -398,6 +400,7 @@
                                         'record' => $machinery,
                                         'prestataire' => $prestataire,
                                         'kind' => 'machinery',
+                                        'expirationAlerts' => $machineryDocumentExpirationAlerts[$machinery->getKey()] ?? [],
                                         'uploadRoute' => 'gestionnaire.delegated.machinery.documents.store',
                                         'downloadRoute' => 'gestionnaire.machinery.documents.download',
                                     ])
@@ -481,6 +484,7 @@
                                         'record' => $tooling,
                                         'prestataire' => $prestataire,
                                         'kind' => 'tooling',
+                                        'expirationAlerts' => $toolingDocumentExpirationAlerts[$tooling->getKey()] ?? [],
                                         'uploadRoute' => 'gestionnaire.delegated.toolings.documents.store',
                                         'downloadRoute' => 'gestionnaire.toolings.documents.download',
                                     ])

@@ -180,6 +180,7 @@
                         </div>
                         @include('shared.company-machinery.status', ['status' => $document->status])
                     </div>
+                    @include('shared.expiration-alerts', ['alerts' => $expirationAlertsByDocument[$document->getKey()] ?? []])
                     @if ($document->effectiveIssuedAt() || (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyMachineryDocument::class, $document->type) && $document->effectiveExpiresAt()))
                         <p class="mt-3 text-sm text-slate-600">
                             @if ($document->effectiveIssuedAt())Émis le {{ $document->effectiveIssuedAt()->format('d/m/Y') }}@endif

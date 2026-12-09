@@ -11,6 +11,7 @@ use App\Models\CompanyDocumentVersion;
 use App\Models\User;
 use App\Services\CompanyListImportService;
 use App\Services\DocumentApprovalAuthorization;
+use App\Services\DocumentExpirationAlertService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -23,7 +24,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CompanyController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, DocumentExpirationAlertService $expirationAlertService): View
     {
         $manager = $this->currentManager($request);
         $accessiblePrestataireIds = $manager->accessiblePrestataires()->pluck('users.id')->all();
@@ -50,6 +51,7 @@ class CompanyController extends Controller
             ->visibleToManager()
             ->whereHas('prestataire', fn (Builder $query) => $query->whereIn('users.id', $manager->accessiblePrestataires()->select('users.id')))
             ->with('prestataire:id,name')
+            ->with('documents.currentVersion')
             ->withCount([
                 'documents as required_documents_uploaded_count' => fn (Builder $query) => $query
                     ->whereIn('type', CompanyDocument::requiredTypes())
@@ -81,8 +83,11 @@ class CompanyController extends Controller
             ->paginate(15)
             ->withQueryString();
 
+        $expirationAlerts = $expirationAlertService->forEntities($companies);
+
         return view('gestionnaire.companies.index', $this->managerViewData([
             'companies' => $companies,
+            'expirationAlerts' => $expirationAlerts,
             'filters' => $filters,
             'prestataires' => $manager->accessiblePrestataires()->orderBy('name')->get(['id', 'name']),
             'requiredDocumentsTotal' => count(CompanyDocument::requiredTypes()),
@@ -92,6 +97,7 @@ class CompanyController extends Controller
     public function show(
         Request $request,
         Company $company,
+        DocumentExpirationAlertService $expirationAlertService,
     ): View {
         $company = $this->accessibleSubmittedCompany($request, $company);
         $company->load([
@@ -112,6 +118,7 @@ class CompanyController extends Controller
         return view('gestionnaire.companies.show', $this->managerViewData([
             'company' => $company,
             'documentsForDisplay' => $company->documents,
+            'expirationAlertsByDocument' => $expirationAlertService->forDocumentsById($company->documents),
             'approvalBlockers' => $company->approvalBlockers(),
         ]));
     }

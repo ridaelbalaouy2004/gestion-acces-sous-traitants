@@ -13,6 +13,7 @@ use App\Models\CompanyMachineryDocumentVersion;
 use App\Models\User;
 use App\Notifications\CompanyMachineryWorkflowNotification;
 use App\Services\DocumentApprovalAuthorization;
+use App\Services\DocumentExpirationAlertService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -26,7 +27,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CompanyMachineryController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, DocumentExpirationAlertService $expirationAlertService): View
     {
         $manager = $this->currentManager($request);
         $accessiblePrestataireIds = $manager->accessiblePrestataires()->pluck('users.id')->all();
@@ -60,7 +61,12 @@ class CompanyMachineryController extends Controller
             ->count();
 
         $machineryQuery
-            ->with(['company:id,name,prestataire_id', 'company.prestataire:id,name', 'driver:id,first_name,last_name'])
+            ->with([
+                'company:id,name,prestataire_id',
+                'company.prestataire:id,name',
+                'driver:id,first_name,last_name',
+                'documents.currentVersion',
+            ])
             ->when(isset($filters['prestataire_id']), function (Builder $query) use ($filters): void {
                 $query->whereHas('company', fn (Builder $companyQuery) => $companyQuery
                     ->where('prestataire_id', $filters['prestataire_id']));
@@ -82,8 +88,11 @@ class CompanyMachineryController extends Controller
             ->orderByDesc('submitted_at')
             ->orderByDesc('id');
 
+        $machineryItems = $machineryQuery->paginate(15)->withQueryString();
+
         return $this->page('gestionnaire.machinery.index', [
-            'machineryItems' => $machineryQuery->paginate(15)->withQueryString(),
+            'machineryItems' => $machineryItems,
+            'expirationAlerts' => $expirationAlertService->forEntities($machineryItems),
             'machineryCount' => $machineryCount,
             'prestataires' => $manager->accessiblePrestataires()->orderBy('name')->get(['id', 'name']),
             'companies' => Company::query()
@@ -101,8 +110,11 @@ class CompanyMachineryController extends Controller
         ]);
     }
 
-    public function show(Request $request, CompanyMachinery $machinery): View
-    {
+    public function show(
+        Request $request,
+        CompanyMachinery $machinery,
+        DocumentExpirationAlertService $expirationAlertService,
+    ): View {
         $machinery = $this->accessibleSubmittedMachinery($request, $machinery);
         $machinery->load([
             'company:id,name,prestataire_id,status,is_active',
@@ -122,6 +134,7 @@ class CompanyMachineryController extends Controller
 
         return $this->page('gestionnaire.machinery.show', [
             'machinery' => $machinery,
+            'expirationAlertsByDocument' => $expirationAlertService->forDocumentsById($machinery->documents),
             'employees' => CompanyEmployee::query()
                 ->where('company_id', $machinery->company_id)
                 ->orderBy('last_name')

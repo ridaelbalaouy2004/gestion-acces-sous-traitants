@@ -103,6 +103,10 @@
                             {{ $document->status }}
                         </span>
                     </div>
+                    @include('shared.expiration-alerts', [
+                        'alerts' => $expirationAlertsByDocument[$document->getKey()] ?? [],
+                        'showExpirationDate' => true,
+                    ])
                     @foreach ($document->versions as $documentVersion)
                         @php($versionBatch = $bulkEntryBatchesByVersion->get($documentVersion->getKey()))
                         @if ($versionBatch)

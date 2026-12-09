@@ -9,8 +9,10 @@ use App\Http\Controllers\DashboardController;
 use App\Models\CompanyEmployee;
 use App\Models\CompanyEmployeeDocument;
 use App\Models\CompanyEmployeeDocumentVersion;
+use App\Models\CompanyEmployeeTraining;
 use App\Models\User;
 use App\Notifications\CompanyEmployeeWorkflowNotification;
+use App\Services\DocumentExpirationAlertService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -28,7 +30,7 @@ use Throwable;
 
 class CompanyEmployeeController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, DocumentExpirationAlertService $expirationAlertService): View
     {
         $prestataire = $this->currentPrestataire($request);
         $filters = $request->validate([
@@ -52,6 +54,7 @@ class CompanyEmployeeController extends Controller
             ->with([
                 'company:id,name',
                 'drivenMachinery:id,company_id,driver_id,designation',
+                'documents.currentVersion',
             ])
             ->when(isset($filters['company_id']), fn (Builder $query) => $query->where('company_id', $filters['company_id']))
             ->when(isset($filters['status']), fn (Builder $query) => $query->where('status', $filters['status']))
@@ -68,8 +71,11 @@ class CompanyEmployeeController extends Controller
             ->orderByDesc('submitted_at')
             ->orderByDesc('id');
 
+        $employees = $employeeQuery->paginate(15)->withQueryString();
+
         return $this->page('prestataire.employees.index', [
-            'employees' => $employeeQuery->paginate(15)->withQueryString(),
+            'employees' => $employees,
+            'expirationAlerts' => $expirationAlertService->forEntities($employees),
             'employeeCount' => $employeeCount,
             'companies' => $prestataire->companies()->orderBy('name')->get(['id', 'name']),
             'positions' => (clone $employeeQuery)
@@ -155,8 +161,11 @@ class CompanyEmployeeController extends Controller
             ->with('status', 'La fiche employé a été créée.');
     }
 
-    public function show(Request $request, CompanyEmployee $employee): View
-    {
+    public function show(
+        Request $request,
+        CompanyEmployee $employee,
+        DocumentExpirationAlertService $expirationAlertService,
+    ): View {
         $employee = $this->ownedEmployee($request, $employee);
         $employee->load([
             'company:id,name,prestataire_id',
@@ -181,6 +190,11 @@ class CompanyEmployeeController extends Controller
         return $this->page('prestataire.employees.show', [
             'employee' => $employee,
             'documentsForDisplay' => $documentsForDisplay,
+            'expirationAlertsByDocument' => $expirationAlertService->forDocumentsById($employee->documents),
+            'trainingExpirationAlerts' => $employee->trainings
+                ->mapWithKeys(fn (CompanyEmployeeTraining $training): array => [
+                    $training->getKey() => $expirationAlertService->forTraining($training),
+                ]),
             'requiredDocumentTypes' => CompanyEmployeeDocument::requiredTypes(),
             'optionalDocumentTypes' => CompanyEmployeeDocument::optionalTypes(),
         ]);

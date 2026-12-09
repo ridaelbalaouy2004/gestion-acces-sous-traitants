@@ -92,7 +92,10 @@
                                     class="cursor-pointer transition-colors hover:bg-blue-50/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-blue-700"
                                 >
                                     <td class="whitespace-nowrap px-5 py-4 text-sm"><span class="font-semibold text-slate-800">{{ $tooling->designation }}</span></td>
-                                    <td class="whitespace-nowrap px-5 py-4 text-sm">@include('shared.company-toolings.status', ['status' => $tooling->status, 'managerCompaniesPageStyle' => true])</td>
+                                    <td class="px-5 py-4 text-sm">
+                                        @include('shared.company-toolings.status', ['status' => $tooling->status, 'managerCompaniesPageStyle' => true])
+                                        @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$tooling->getKey()] ?? []])
+                                    </td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->company->prestataire->name }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->company->name }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->category }}</td>

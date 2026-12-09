@@ -102,7 +102,10 @@
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->category }}</td>
                                     <td class="px-5 py-4 text-sm text-slate-700">{{ $tooling->internal_reference ?: $tooling->serial_number ?: '—' }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $tooling->quantity }}</td>
-                                    <td class="whitespace-nowrap px-5 py-4">@include('shared.company-toolings.status', ['status' => $tooling->status])</td>
+                                    <td class="px-5 py-4">
+                                        @include('shared.company-toolings.status', ['status' => $tooling->status])
+                                        @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$tooling->getKey()] ?? []])
+                                    </td>
                                     <td class="whitespace-nowrap px-5 py-4 text-right"><a href="{{ route('prestataire.toolings.show', $tooling) }}" class="text-sm font-semibold text-blue-700 hover:text-blue-900">Consulter</a></td>
                                 </tr>
                             @endforeach

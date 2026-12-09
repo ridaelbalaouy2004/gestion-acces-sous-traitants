@@ -110,7 +110,10 @@
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $employee->company->name }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $employee->position ?: '—' }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $employee->cin ?: '—' }}</td>
-                                    <td class="whitespace-nowrap px-5 py-4">@include('shared.company-employees.status', ['status' => $employee->status])</td>
+                                    <td class="px-5 py-4">
+                                        @include('shared.company-employees.status', ['status' => $employee->status])
+                                        @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$employee->getKey()] ?? []])
+                                    </td>
                                     <td class="whitespace-nowrap px-5 py-4 text-right">
                                         <a href="{{ route('prestataire.employees.show', $employee) }}" class="text-sm font-semibold text-blue-700 hover:text-blue-900">Consulter</a>
                                     </td>

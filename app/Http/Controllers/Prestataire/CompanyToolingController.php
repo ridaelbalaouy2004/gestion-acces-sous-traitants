@@ -11,6 +11,7 @@ use App\Models\CompanyToolingDocument;
 use App\Models\CompanyToolingDocumentVersion;
 use App\Models\User;
 use App\Notifications\CompanyToolingWorkflowNotification;
+use App\Services\DocumentExpirationAlertService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -28,7 +29,7 @@ use Throwable;
 
 class CompanyToolingController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, DocumentExpirationAlertService $expirationAlertService): View
     {
         $prestataire = $this->currentPrestataire($request);
         $filters = $request->validate([
@@ -47,7 +48,7 @@ class CompanyToolingController extends Controller
             ->when(isset($filters['company_id']), fn (Builder $query) => $query->where('company_id', $filters['company_id']))
             ->count();
         $toolingQuery = (clone $ownedToolings)
-            ->with('company:id,name')
+            ->with(['company:id,name', 'documents.currentVersion'])
             ->when(isset($filters['company_id']), fn (Builder $query) => $query->where('company_id', $filters['company_id']))
             ->when(isset($filters['status']), fn (Builder $query) => $query->where('status', $filters['status']))
             ->when(isset($filters['category']) && $filters['category'] !== '', fn (Builder $query) => $query->where('category', $filters['category']))
@@ -66,8 +67,11 @@ class CompanyToolingController extends Controller
             ->orderByDesc('submitted_at')
             ->orderByDesc('id');
 
+        $toolings = $toolingQuery->paginate(15)->withQueryString();
+
         return $this->page('prestataire.toolings.index', [
-            'toolings' => $toolingQuery->paginate(15)->withQueryString(),
+            'toolings' => $toolings,
+            'expirationAlerts' => $expirationAlertService->forEntities($toolings),
             'toolingCount' => $toolingCount,
             'companies' => $prestataire->companies()->orderBy('name')->get(['id', 'name']),
             'categories' => (clone $ownedToolings)
@@ -153,8 +157,11 @@ class CompanyToolingController extends Controller
             ->with('status', 'La fiche outillage a été créée.');
     }
 
-    public function show(Request $request, CompanyTooling $tooling): View
-    {
+    public function show(
+        Request $request,
+        CompanyTooling $tooling,
+        DocumentExpirationAlertService $expirationAlertService,
+    ): View {
         $tooling = $this->ownedTooling($request, $tooling);
         $tooling->load([
             'company:id,name,prestataire_id',
@@ -167,6 +174,7 @@ class CompanyToolingController extends Controller
 
         return $this->page('prestataire.toolings.show', [
             'tooling' => $tooling,
+            'expirationAlertsByDocument' => $expirationAlertService->forDocumentsById($tooling->documents),
             'missingRequiredDocuments' => $this->missingRequiredDocuments($tooling),
         ]);
     }

@@ -199,6 +199,7 @@
                         </div>
                         @include('shared.company-employees.status', ['status' => $document->status])
                     </div>
+                    @include('shared.expiration-alerts', ['alerts' => $expirationAlertsByDocument[$document->getKey()] ?? []])
                     @if ($document->file_path)
                         <div class="mt-4 flex flex-wrap items-center gap-3">
                             @if (auth()->user()->hasPermission('employees.download'))
@@ -295,6 +296,7 @@
                             @if ($training->isExpired())
                                 <span class="mt-2 inline-flex rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-800">Validité expirée</span>
                             @endif
+                            @include('shared.expiration-alerts', ['alerts' => $trainingExpirationAlerts[$training->getKey()] ?? []])
                         </div>
                         @if ($training->file_path && auth()->user()->hasPermission('employees.download'))
                             @include('shared.private-document-actions', [

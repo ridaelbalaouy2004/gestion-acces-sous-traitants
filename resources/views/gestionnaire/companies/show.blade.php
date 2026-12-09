@@ -246,6 +246,7 @@
                             @endswitch
                         </span>
                     </div>
+                    @include('shared.expiration-alerts', ['alerts' => $expirationAlertsByDocument[$document->getKey()] ?? []])
 
                     <dl class="mt-4 grid gap-3 sm:grid-cols-2">
                         @if (\App\DocumentExpirationPolicy::requiresExpirationDate(\App\Models\CompanyDocument::class, $document->type))

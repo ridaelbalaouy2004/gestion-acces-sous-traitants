@@ -102,7 +102,10 @@
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->category }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->serial_number ?: '—' }}</td>
                                     <td class="whitespace-nowrap px-5 py-4 text-sm text-slate-700">{{ $machinery->driver ? (trim(($machinery->driver->first_name ?? '').' '.($machinery->driver->last_name ?? '')) ?: 'Employé #'.$machinery->driver->id) : 'Aucun chauffeur assigné' }}</td>
-                                    <td class="whitespace-nowrap px-5 py-4">@include('shared.company-machinery.status', ['status' => $machinery->status])</td>
+                                    <td class="px-5 py-4">
+                                        @include('shared.company-machinery.status', ['status' => $machinery->status])
+                                        @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$machinery->getKey()] ?? []])
+                                    </td>
                                     <td class="whitespace-nowrap px-5 py-4 text-right"><a href="{{ route('prestataire.machinery.show', $machinery) }}" class="text-sm font-semibold text-blue-700 hover:text-blue-900">Consulter</a></td>
                                 </tr>
                             @endforeach

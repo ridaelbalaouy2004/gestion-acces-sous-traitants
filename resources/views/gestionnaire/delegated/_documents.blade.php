@@ -79,7 +79,7 @@
                 @endif
             <details name="delegated-company-documents-{{ $record->id }}" class="group/document min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-white">
                 <summary class="flex cursor-pointer list-none items-center justify-between gap-3 p-4 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 marker:hidden">
-                    <span class="min-w-0 space-y-2">
+                    <div class="min-w-0 space-y-2">
                         <span class="block break-words text-sm font-semibold text-slate-900">{{ $document->displayLabel() }}</span>
                         <span class="flex flex-wrap items-center gap-2">
                             <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $fileStatusClasses }}">{{ $fileStatusLabel }}</span>
@@ -93,7 +93,8 @@
                                 {{ $document->status }}
                             </span>
                         </span>
-                    </span>
+                        @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$document->getKey()] ?? []])
+                    </div>
                     <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/document:rotate-180" aria-hidden="true">
                         <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
@@ -316,7 +317,10 @@
             <details name="delegated-employee-documents-{{ $record->id }}" class="group/document overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-6 marker:hidden">
                     <span class="min-w-0 break-words font-semibold text-slate-900">{{ $document->displayLabel() }}</span>
-                    @include('shared.company-employees.status', ['status' => $document->status])
+                    <div class="min-w-0 text-right">
+                        @include('shared.company-employees.status', ['status' => $document->status])
+                        @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$document->getKey()] ?? []])
+                    </div>
                     <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/document:rotate-180" aria-hidden="true">
                         <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
@@ -523,11 +527,14 @@
             <details name="delegated-{{ $kind }}-documents-{{ $record->id }}" class="group/document overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 sm:px-6 marker:hidden">
                     <span class="min-w-0 break-words font-semibold text-slate-900">{{ $document->label }}</span>
-                    @if ($kind === 'machinery')
-                        @include('shared.company-machinery.status', ['status' => $document->status])
-                    @else
-                        @include('shared.company-toolings.status', ['status' => $document->status])
-                    @endif
+                    <div class="min-w-0 text-right">
+                        @if ($kind === 'machinery')
+                            @include('shared.company-machinery.status', ['status' => $document->status])
+                        @else
+                            @include('shared.company-toolings.status', ['status' => $document->status])
+                        @endif
+                        @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$document->getKey()] ?? []])
+                    </div>
                     <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open/document:rotate-180" aria-hidden="true">
                         <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>

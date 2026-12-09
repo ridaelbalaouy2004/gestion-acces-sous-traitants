@@ -14,6 +14,7 @@ use App\Models\CompanyDocumentVersion;
 use App\Models\User;
 use App\Services\CompanyBulkEntryDocumentWorkflowService;
 use App\Services\CompanyListImportService;
+use App\Services\DocumentExpirationAlertService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,11 +28,12 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CompanyController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, DocumentExpirationAlertService $expirationAlertService): View
     {
         $prestataire = $this->currentPrestataire($request);
 
         $companies = $prestataire->companies()
+            ->with('documents.currentVersion')
             ->withCount([
                 'documents as required_documents_uploaded_count' => fn (Builder $query) => $query
                     ->whereIn('type', CompanyDocument::requiredTypes())
@@ -43,8 +45,11 @@ class CompanyController extends Controller
             ->paginate(10)
             ->withQueryString();
 
+        $expirationAlerts = $expirationAlertService->forEntities($companies);
+
         return $this->page('prestataire.companies.index', [
             'companies' => $companies,
+            'expirationAlerts' => $expirationAlerts,
             'requiredDocumentsTotal' => count(CompanyDocument::requiredTypes()),
         ]);
     }
@@ -119,6 +124,7 @@ class CompanyController extends Controller
         Request $request,
         Company $company,
         CompanyListImportService $importService,
+        DocumentExpirationAlertService $expirationAlertService,
     ): View {
         $company = $this->ownedCompany($request, $company);
         $company->load([
@@ -186,6 +192,7 @@ class CompanyController extends Controller
             'company' => $company,
             'documentTypes' => CompanyDocument::allTypes(),
             'documentsForDisplay' => $documentsForDisplay,
+            'expirationAlertsByDocument' => $expirationAlertService->forDocumentsById($company->documents),
             'excelDataDocumentIds' => $excelDataDocumentIds,
             'employeeBulkBatches' => $employeeBulkBatches,
             'bulkEntryBatchesByVersion' => $bulkEntryBatchesByVersion,

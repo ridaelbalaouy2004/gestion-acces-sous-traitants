@@ -99,6 +99,7 @@
                                     @case('validated') <span class="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-900">Validée</span> @break
                                     @default <span class="rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-800">Rejetée</span>
                                 @endswitch
+                                @include('shared.expiration-alerts', ['alerts' => $expirationAlerts[$company->getKey()] ?? []])
                             </td>
                             <td class="px-5 py-4 text-sm">
                                 @if ($company->is_active)

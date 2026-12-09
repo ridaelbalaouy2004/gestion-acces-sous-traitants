@@ -12,6 +12,7 @@ use App\Models\CompanyToolingDocumentVersion;
 use App\Models\User;
 use App\Notifications\CompanyToolingWorkflowNotification;
 use App\Services\DocumentApprovalAuthorization;
+use App\Services\DocumentExpirationAlertService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -25,7 +26,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CompanyToolingController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request, DocumentExpirationAlertService $expirationAlertService): View
     {
         $manager = $this->currentManager($request);
         $accessiblePrestataireIds = $manager->accessiblePrestataires()->pluck('users.id')->all();
@@ -59,7 +60,7 @@ class CompanyToolingController extends Controller
             ->when(isset($filters['company_id']), fn (Builder $query) => $query->where('company_id', $filters['company_id']))
             ->count();
         $toolingQuery = (clone $accessibleToolings)
-            ->with(['company:id,name,prestataire_id', 'company.prestataire:id,name'])
+            ->with(['company:id,name,prestataire_id', 'company.prestataire:id,name', 'documents.currentVersion'])
             ->when(isset($filters['prestataire_id']), function (Builder $query) use ($filters): void {
                 $query->whereHas('company', fn (Builder $companyQuery) => $companyQuery
                     ->where('prestataire_id', $filters['prestataire_id']));
@@ -82,8 +83,11 @@ class CompanyToolingController extends Controller
             ->orderByDesc('submitted_at')
             ->orderByDesc('id');
 
+        $toolings = $toolingQuery->paginate(15)->withQueryString();
+
         return $this->page('gestionnaire.toolings.index', [
-            'toolings' => $toolingQuery->paginate(15)->withQueryString(),
+            'toolings' => $toolings,
+            'expirationAlerts' => $expirationAlertService->forEntities($toolings),
             'toolingCount' => $toolingCount,
             'prestataires' => $manager->accessiblePrestataires()->orderBy('name')->get(['id', 'name']),
             'companies' => Company::query()
@@ -101,8 +105,11 @@ class CompanyToolingController extends Controller
         ]);
     }
 
-    public function show(Request $request, CompanyTooling $tooling): View
-    {
+    public function show(
+        Request $request,
+        CompanyTooling $tooling,
+        DocumentExpirationAlertService $expirationAlertService,
+    ): View {
         $tooling = $this->accessibleSubmittedTooling($request, $tooling);
         $tooling->load([
             'company:id,name,prestataire_id,status,is_active',
@@ -121,6 +128,7 @@ class CompanyToolingController extends Controller
 
         return $this->page('gestionnaire.toolings.show', [
             'tooling' => $tooling,
+            'expirationAlertsByDocument' => $expirationAlertService->forDocumentsById($tooling->documents),
         ]);
     }
 
