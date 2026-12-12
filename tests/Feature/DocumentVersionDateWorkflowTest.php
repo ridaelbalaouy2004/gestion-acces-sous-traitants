@@ -463,6 +463,10 @@ class DocumentVersionDateWorkflowTest extends TestCase
             ->get(route('gestionnaire.delegated.companies.show', [$provider, $company]))
             ->assertOk()
             ->assertSee('data-version-date-form', false);
+        $this->assertHtmlDetailsAreCollapsed(
+            $response->getContent(),
+            'Historique des versions et dates documentaires',
+        );
 
         foreach ($fixtures as $kind => $fixture) {
             $dateUpdateUrl = route($routeByKind[$kind], [
@@ -523,6 +527,10 @@ class DocumentVersionDateWorkflowTest extends TestCase
                 ->assertSee('Émission :')
                 ->assertSee('01/01/2021')
                 ->assertSee('data-version-date-form', false);
+            $this->assertHtmlDetailsAreCollapsed(
+                $response->getContent(),
+                'Historique des versions et dates documentaires',
+            );
 
             $dateUpdateUrl = route($this->dateUpdateRoute($kind), [
                 $fixture['resource'],

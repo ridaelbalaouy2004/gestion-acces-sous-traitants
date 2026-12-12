@@ -356,41 +356,48 @@
     </section>
 
     <section class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 class="text-base font-semibold text-slate-900">Historique des décisions</h3>
-        <ol tabindex="0" aria-label="Historique des décisions" class="mt-4 max-h-56 space-y-3 overflow-y-auto overscroll-contain pr-2">
-            @forelse ($company->reviewHistory as $entry)
-                <li class="border-l-2 border-slate-200 pl-3">
-                    <p class="text-sm font-semibold text-slate-800">
-                        @switch($entry->action)
-                            @case('created') Entreprise créée @break
-                            @case('updated') Informations modifiées @break
-                            @case('information_updated') Informations complétées ou corrigées @break
-                            @case('submitted') Entreprise soumise @break
-                            @case('validated') Informations validées @break
-                            @case('rejected') Informations rejetées @break
-                            @case('document_validated') Document validé @break
-                            @case('document_rejected') Document rejeté @break
-                            @case('document_updated') Document téléversé ou remplacé @break
-                            @case('document_removed') Fichier courant retiré @break
-                            @case('excel_import_prepared') Sélection Excel soumise à validation @break
-                            @case('excel_import_completed') Données Excel importées @break
-                            @case('company_deactivated') Entreprise désactivée @break
-                            @case('company_activated') Entreprise réactivée @break
-                            @default {{ $entry->action }} @break
-                        @endswitch
-                        @if ($entry->document)
-                            · {{ $entry->document->displayLabel() }}
+        <details class="group">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 marker:hidden">
+                <h3 class="text-base font-semibold text-slate-900">Historique des décisions</h3>
+                <svg viewBox="0 0 24 24" fill="none" class="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open:rotate-180" aria-hidden="true">
+                    <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </summary>
+            <ol tabindex="0" aria-label="Historique des décisions" class="mt-4 max-h-56 space-y-3 overflow-y-auto overscroll-contain pr-2">
+                @forelse ($company->reviewHistory as $entry)
+                    <li class="border-l-2 border-slate-200 pl-3">
+                        <p class="text-sm font-semibold text-slate-800">
+                            @switch($entry->action)
+                                @case('created') Entreprise créée @break
+                                @case('updated') Informations modifiées @break
+                                @case('information_updated') Informations complétées ou corrigées @break
+                                @case('submitted') Entreprise soumise @break
+                                @case('validated') Informations validées @break
+                                @case('rejected') Informations rejetées @break
+                                @case('document_validated') Document validé @break
+                                @case('document_rejected') Document rejeté @break
+                                @case('document_updated') Document téléversé ou remplacé @break
+                                @case('document_removed') Fichier courant retiré @break
+                                @case('excel_import_prepared') Sélection Excel soumise à validation @break
+                                @case('excel_import_completed') Données Excel importées @break
+                                @case('company_deactivated') Entreprise désactivée @break
+                                @case('company_activated') Entreprise réactivée @break
+                                @default {{ $entry->action }} @break
+                            @endswitch
+                            @if ($entry->document)
+                                · {{ $entry->document->displayLabel() }}
+                            @endif
+                        </p>
+                        <p class="mt-1 text-xs text-slate-500">{{ $entry->created_at?->format('d/m/Y à H:i') ?? '—' }} @if ($entry->user) par {{ $entry->user->name }} @endif</p>
+                        @if ($entry->reason)
+                            <p class="mt-1 whitespace-pre-line text-sm text-slate-600">{{ $entry->reason }}</p>
                         @endif
-                    </p>
-                    <p class="mt-1 text-xs text-slate-500">{{ $entry->created_at?->format('d/m/Y à H:i') ?? '—' }} @if ($entry->user) par {{ $entry->user->name }} @endif</p>
-                    @if ($entry->reason)
-                        <p class="mt-1 whitespace-pre-line text-sm text-slate-600">{{ $entry->reason }}</p>
-                    @endif
-                </li>
-            @empty
-                <li class="text-sm text-slate-500">Aucune décision enregistrée pour le moment.</li>
-            @endforelse
-        </ol>
+                    </li>
+                @empty
+                    <li class="text-sm text-slate-500">Aucune décision enregistrée pour le moment.</li>
+                @endforelse
+            </ol>
+        </details>
     </section>
 
     @include('shared.company-document-version-history', [

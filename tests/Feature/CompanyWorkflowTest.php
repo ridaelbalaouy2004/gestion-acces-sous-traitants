@@ -770,7 +770,7 @@ class CompanyWorkflowTest extends TestCase
             ->assertSee('tabindex="0"', false)
             ->assertSee('aria-label="Consulter l’entreprise '.$company->name.'"', false);
 
-        $this->get(route('gestionnaire.companies.show', $company))
+        $managerResponse = $this->get(route('gestionnaire.companies.show', $company))
             ->assertOk()
             ->assertSee('Informations générales de l’entreprise')
             ->assertSee('Documents de l’entreprise')
@@ -781,6 +781,20 @@ class CompanyWorkflowTest extends TestCase
             ->assertSee($document->label)
             ->assertDontSee('data-navigate-to=', false)
             ->assertSee('data-confirm=', false);
+        $this->assertHtmlDetailsAreCollapsed($managerResponse->getContent(), 'Historique des décisions');
+        $this->assertHtmlDetailsAreCollapsed(
+            $managerResponse->getContent(),
+            'Historique des versions et dates documentaires',
+        );
+
+        $providerResponse = $this->actingAs($prestataire)
+            ->get(route('prestataire.companies.show', $company))
+            ->assertOk();
+        $this->assertHtmlDetailsAreCollapsed($providerResponse->getContent(), 'Historique des décisions');
+        $this->assertHtmlDetailsAreCollapsed(
+            $providerResponse->getContent(),
+            'Historique des versions et dates documentaires',
+        );
     }
 
     public function test_company_information_validation_does_not_change_document_statuses(): void
