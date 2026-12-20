@@ -19,6 +19,7 @@ class DocumentExpirationAlertNotification extends Notification
         public readonly string $documentClass,
         public readonly string $documentId,
         public readonly string $versionId,
+        public readonly string $companyUrl,
     ) {}
 
     /**
@@ -37,7 +38,8 @@ class DocumentExpirationAlertNotification extends Notification
             ->line('Un document de l’entreprise '.$this->companyName.' expire dans 7 jours.')
             ->line('Document : '.$this->documentLabel)
             ->line('Date d’expiration : '.$this->expiresAt)
-            ->line('Veuillez renouveler ce document avant sa date d’expiration.');
+            ->line('Veuillez renouveler ce document avant sa date d’expiration.')
+            ->action('Consulter le dossier', $this->companyUrl);
     }
 
     /**

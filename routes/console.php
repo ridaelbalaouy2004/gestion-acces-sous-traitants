@@ -10,4 +10,5 @@ Artisan::command('inspire', function () {
 
 Schedule::command('app:send-document-expiration-alerts')
     ->dailyAt('08:00')
+    ->timezone('Africa/Casablanca')
     ->withoutOverlapping();

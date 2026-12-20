@@ -531,7 +531,14 @@ class CompanyWorkflowTest extends TestCase
         ]);
 
         $legacyDocument = $company->documents()->where('type', CompanyDocument::TYPE_LISTE_MATERIEL)->firstOrFail();
-        $uploadResponse->assertRedirect(route('prestataire.companies.documents.import-preview', [$company, $legacyDocument]));
+        $version = $legacyDocument->currentVersion()->firstOrFail();
+        $batch = $version->bulkEntryBatches()->sole();
+        $uploadResponse->assertRedirect(route('prestataire.companies.documents.excel.show', [
+            $company,
+            $legacyDocument,
+            $version,
+            $batch,
+        ]));
         Storage::disk('documents_private')->assertExists($legacyDocument->file_path);
         $this->assertMatchesRegularExpression(
             '/^liste-materiel-entreprise-formats-hse-\d{8}\.xlsx$/',

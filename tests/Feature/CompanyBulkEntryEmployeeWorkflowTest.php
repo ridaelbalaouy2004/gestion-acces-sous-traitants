@@ -84,6 +84,31 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
             ->assertSee('CIN obligatoire.');
     }
 
+    public function test_empty_excel_upload_is_rejected_without_creating_a_batch_or_employee(): void
+    {
+        $prestataire = $this->makeUser('prestataire', 'Prestataire Excel vide');
+        $company = $this->makeCompany($prestataire, 'Entreprise Excel vide');
+        $file = $this->excelFile([], []);
+
+        try {
+            $this->actingAs($prestataire)
+                ->post(route('prestataire.employees.bulk.import'), [
+                    'company_id' => $company->getKey(),
+                    'document_type' => CompanyDocument::TYPE_LISTE_PERSONNEL,
+                    'file' => $file,
+                ])
+                ->assertRedirect()
+                ->assertSessionHasErrors([
+                    'file' => 'Aucune ligne de données n’a été détectée.',
+                ]);
+        } finally {
+            @unlink($file->getPathname());
+        }
+
+        $this->assertDatabaseCount('company_bulk_entry_batches', 0);
+        $this->assertDatabaseCount('company_employees', 0);
+    }
+
     public function test_submitted_employee_rows_are_managed_from_the_company_document_and_previewed_in_delegated_dossier(): void
     {
         $prestataire = $this->makeUser('prestataire', 'Prestataire aperçu personnel');

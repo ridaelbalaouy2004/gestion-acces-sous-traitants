@@ -19,12 +19,16 @@ use App\Notifications\DocumentExpirationAlertNotification;
 use App\Services\DocumentExpirationEmailService;
 use Database\Seeders\PermissionSeeder;
 use Database\Seeders\RoleSeeder;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Symfony\Component\Mailer\SentMessage;
+use Symfony\Component\Mime\Address;
 use Tests\TestCase;
 
 class DocumentExpirationEmailTest extends TestCase
@@ -43,6 +47,9 @@ class DocumentExpirationEmailTest extends TestCase
     public function test_sends_due_alerts_to_provider_and_only_authorized_managers_for_each_document_type(): void
     {
         $this->travelTo('2026-12-10 10:00:00');
+        config(['app.url' => 'https://gestion.example.test']);
+        URL::forceRootUrl('https://gestion.example.test');
+        URL::forceScheme('https');
         ['provider' => $provider, 'manager' => $primaryManager, 'company' => $company] = $this->companyWithPrimaryManager();
         $delegatedManager = $this->userWithRole('gestionnaire', 'delegate@example.test', ['entreprises.view']);
         $delegatedManager->assignedPrestataires()->attach($provider, ['assigned_by' => $primaryManager->getKey()]);
@@ -130,6 +137,21 @@ class DocumentExpirationEmailTest extends TestCase
         $this->assertSame('Expiration prochaine d’un document', $email->getSubject());
         $this->assertStringContainsString('Assurance AT', (string) $email->getTextBody());
         $this->assertStringContainsString(today()->addDays(7)->toDateString(), (string) $email->getTextBody());
+
+        $providerUrl = 'https://gestion.example.test/prestataire/entreprises/'.$company->getKey();
+        $managerUrl = 'https://gestion.example.test/gestionnaire/entreprises/'.$company->getKey();
+
+        $this->assertSame($providerUrl, route('prestataire.companies.show', ['company' => $company->getKey()]));
+        $this->assertSame($managerUrl, route('gestionnaire.companies.show', ['company' => $company->getKey()]));
+        $this->assertMessagesContainCompanyUrl($provider->email, $providerUrl);
+        $this->assertMessagesContainCompanyUrl($primaryManager->email, $managerUrl);
+        $this->assertMessagesContainCompanyUrl($delegatedManager->email, $managerUrl);
+
+        $this->actingAs($provider)->get($providerUrl)->assertOk();
+        $this->actingAs($primaryManager)->get($managerUrl)->assertOk();
+        $this->actingAs($delegatedManager)->get($managerUrl)->assertOk();
+        $this->actingAs($managerWithoutPermission)->get($managerUrl)->assertForbidden();
+        $this->actingAs($unassignedManager)->get($managerUrl)->assertNotFound();
     }
 
     public function test_sends_only_when_the_effective_expiration_date_is_exactly_seven_days_away(): void
@@ -159,7 +181,9 @@ class DocumentExpirationEmailTest extends TestCase
     public function test_does_not_repeat_an_alert_for_a_version_but_sends_for_a_new_current_version(): void
     {
         $this->travelTo('2026-12-10 10:00:00');
-        ['company' => $company] = $this->companyWithPrimaryManager();
+        ['provider' => $provider, 'manager' => $primaryManager, 'company' => $company] = $this->companyWithPrimaryManager();
+        $delegatedManager = $this->userWithRole('gestionnaire', 'delegate@example.test', ['entreprises.view']);
+        $delegatedManager->assignedPrestataires()->attach($provider, ['assigned_by' => $primaryManager->getKey()]);
         $document = $company->documents()->create([
             'type' => CompanyDocument::TYPE_ASSURANCE_AT,
             'label' => CompanyDocument::labelForType(CompanyDocument::TYPE_ASSURANCE_AT),
@@ -168,26 +192,71 @@ class DocumentExpirationEmailTest extends TestCase
         $firstVersion = $this->addDocumentVersion($document, today()->addDays(7)->toDateString());
         $service = app(DocumentExpirationEmailService::class);
 
-        $this->assertSame(2, $service->sendDueAlerts());
+        $this->assertSame(3, $service->sendDueAlerts());
         $this->assertSame(0, $service->sendDueAlerts());
+        $this->assertSame(3, $this->sentMessages()->count());
 
         $firstVersion->update(['is_current' => false]);
         $secondVersion = $this->addDocumentVersion($document, today()->addDays(7)->toDateString(), 2);
 
+        $this->assertSame(3, $service->sendDueAlerts());
+        $this->assertSame(6, $this->sentMessages()->count());
+
+        foreach ([$provider, $primaryManager, $delegatedManager] as $recipient) {
+            $alerts = $recipient->notifications()->where('type', DocumentExpirationAlertNotification::class);
+
+            $this->assertSame(2, $alerts->count());
+            $this->assertTrue((clone $alerts)
+                ->where('data->version_id', (string) $firstVersion->getKey())
+                ->exists());
+            $this->assertTrue((clone $alerts)
+                ->where('data->version_id', (string) $secondVersion->getKey())
+                ->exists());
+        }
+
+        $this->assertNotSame((string) $firstVersion->getKey(), (string) $secondVersion->getKey());
+    }
+
+    public function test_a_previously_notified_provider_does_not_block_alerts_for_other_recipients(): void
+    {
+        $this->travelTo('2026-12-10 10:00:00');
+        ['provider' => $provider, 'manager' => $primaryManager, 'company' => $company] = $this->companyWithPrimaryManager();
+        $delegatedManager = $this->userWithRole('gestionnaire', 'delegate@example.test', ['entreprises.view']);
+        $delegatedManager->assignedPrestataires()->attach($provider, ['assigned_by' => $primaryManager->getKey()]);
+        $document = $company->documents()->create([
+            'type' => CompanyDocument::TYPE_ASSURANCE_AT,
+            'label' => CompanyDocument::labelForType(CompanyDocument::TYPE_ASSURANCE_AT),
+            'status' => CompanyDocument::STATUS_VALIDATED,
+        ]);
+        $version = $this->addDocumentVersion($document, today()->addDays(7)->toDateString());
+        $provider->notifications()->create([
+            'id' => (string) Str::uuid(),
+            'type' => DocumentExpirationAlertNotification::class,
+            'data' => [
+                'event' => DocumentExpirationAlertNotification::EVENT_EXPIRATION_ALERT,
+                'document_class' => CompanyDocument::class,
+                'document_id' => (string) $document->getKey(),
+                'version_id' => (string) $version->getKey(),
+                'expires_at' => today()->addDays(7)->toDateString(),
+            ],
+        ]);
+        Mail::fake();
+        $service = app(DocumentExpirationEmailService::class);
+
         $this->assertSame(2, $service->sendDueAlerts());
-        $this->assertSame(4, $this->sentMessages()->count());
-        $this->assertSame(2, $document->company->prestataire->notifications()
+        $this->assertSame(0, $service->sendDueAlerts());
+
+        $this->assertSame(1, $provider->notifications()
             ->where('type', DocumentExpirationAlertNotification::class)
             ->count());
-        $this->assertTrue($document->company->prestataire->notifications()
+        $this->assertSame(1, $primaryManager->notifications()
             ->where('type', DocumentExpirationAlertNotification::class)
-            ->where('data->version_id', (string) $firstVersion->getKey())
-            ->exists());
-        $this->assertTrue($document->company->prestataire->notifications()
+            ->count());
+        $this->assertSame(1, $delegatedManager->notifications()
             ->where('type', DocumentExpirationAlertNotification::class)
-            ->where('data->version_id', (string) $secondVersion->getKey())
-            ->exists());
-        $this->assertNotSame((string) $firstVersion->getKey(), (string) $secondVersion->getKey());
+            ->count());
+        $this->assertDatabaseCount('notifications', 3);
+        Mail::assertNothingSent();
     }
 
     public function test_excludes_rejected_documents_and_documents_without_an_expiration_date(): void
@@ -223,10 +292,46 @@ class DocumentExpirationEmailTest extends TestCase
         $this->assertDatabaseCount('notifications', 0);
     }
 
+    public function test_does_not_send_alerts_for_documents_that_expired_before_today(): void
+    {
+        $this->travelTo('2026-12-10 10:00:00');
+        ['company' => $company] = $this->companyWithPrimaryManager();
+        $document = $company->documents()->create([
+            'type' => CompanyDocument::TYPE_ASSURANCE_AT,
+            'label' => CompanyDocument::labelForType(CompanyDocument::TYPE_ASSURANCE_AT),
+            'status' => CompanyDocument::STATUS_VALIDATED,
+        ]);
+        $this->addDocumentVersion($document, today()->subDay()->toDateString());
+
+        $this->assertSame(0, app(DocumentExpirationEmailService::class)->sendDueAlerts());
+        $this->assertSame(0, $this->sentMessages()->count());
+        $this->assertDatabaseCount('notifications', 0);
+    }
+
+    public function test_ignores_expiration_dates_from_replaced_document_versions(): void
+    {
+        $this->travelTo('2026-12-10 10:00:00');
+        ['company' => $company] = $this->companyWithPrimaryManager();
+        $document = $company->documents()->create([
+            'type' => CompanyDocument::TYPE_ASSURANCE_AT,
+            'label' => CompanyDocument::labelForType(CompanyDocument::TYPE_ASSURANCE_AT),
+            'status' => CompanyDocument::STATUS_VALIDATED,
+        ]);
+        $replacedVersion = $this->addDocumentVersion($document, today()->addDays(7)->toDateString());
+        $replacedVersion->update(['is_current' => false]);
+        $this->addDocumentVersion($document, today()->addDays(8)->toDateString(), 2);
+
+        $this->assertSame(0, app(DocumentExpirationEmailService::class)->sendDueAlerts());
+        $this->assertSame(0, $this->sentMessages()->count());
+        $this->assertDatabaseCount('notifications', 0);
+    }
+
     public function test_sends_a_training_alert_using_the_training_expiration_date(): void
     {
         $this->travelTo('2026-12-10 10:00:00');
-        ['provider' => $provider, 'company' => $company] = $this->companyWithPrimaryManager();
+        ['provider' => $provider, 'manager' => $primaryManager, 'company' => $company] = $this->companyWithPrimaryManager();
+        $delegatedManager = $this->userWithRole('gestionnaire', 'delegate@example.test', ['entreprises.view']);
+        $delegatedManager->assignedPrestataires()->attach($provider, ['assigned_by' => $primaryManager->getKey()]);
         $employee = $company->employees()->create([
             'first_name' => 'Nadia',
             'last_name' => 'Employée',
@@ -249,12 +354,27 @@ class DocumentExpirationEmailTest extends TestCase
             'is_current' => true,
         ]);
 
-        $this->assertSame(2, app(DocumentExpirationEmailService::class)->sendDueAlerts());
-        $this->assertSame(2, $this->sentMessages()->count());
-        $this->assertSame(1, $provider->notifications()
-            ->where('type', DocumentExpirationAlertNotification::class)
-            ->where('data->document_class', CompanyEmployeeTraining::class)
-            ->count());
+        $service = app(DocumentExpirationEmailService::class);
+
+        $this->assertSame(3, $service->sendDueAlerts());
+        $this->assertSame(0, $service->sendDueAlerts());
+        $this->assertSame(3, $this->sentMessages()->count());
+
+        foreach ([$provider, $primaryManager, $delegatedManager] as $recipient) {
+            $this->assertSame(1, $recipient->notifications()
+                ->where('type', DocumentExpirationAlertNotification::class)
+                ->where('data->document_class', CompanyEmployeeTraining::class)
+                ->count());
+        }
+
+        $this->assertMessagesContainCompanyUrl(
+            $provider->email,
+            route('prestataire.companies.show', ['company' => $company->getKey()]),
+            1,
+        );
+        $managerUrl = route('gestionnaire.companies.show', ['company' => $company->getKey()]);
+        $this->assertMessagesContainCompanyUrl($primaryManager->email, $managerUrl, 1);
+        $this->assertMessagesContainCompanyUrl($delegatedManager->email, $managerUrl, 1);
     }
 
     public function test_scheduled_command_sends_due_alerts(): void
@@ -275,6 +395,46 @@ class DocumentExpirationEmailTest extends TestCase
             ->assertSuccessful();
 
         $this->assertSame(2, $this->sentMessages()->count());
+    }
+
+    public function test_scheduled_command_does_not_send_duplicate_alerts_when_run_again(): void
+    {
+        $this->travelTo('2026-12-10 10:00:00');
+        ['company' => $company] = $this->companyWithPrimaryManager();
+        $this->addDocumentVersion(
+            $company->documents()->create([
+                'type' => CompanyDocument::TYPE_ASSURANCE_AT,
+                'label' => CompanyDocument::labelForType(CompanyDocument::TYPE_ASSURANCE_AT),
+                'status' => CompanyDocument::STATUS_VALIDATED,
+            ]),
+            today()->addDays(7)->toDateString(),
+        );
+
+        $this->artisan('app:send-document-expiration-alerts')
+            ->expectsOutput("2 alerte(s) d'expiration envoyée(s).")
+            ->assertSuccessful();
+        $this->artisan('app:send-document-expiration-alerts')
+            ->expectsOutput("0 alerte(s) d'expiration envoyée(s).")
+            ->assertSuccessful();
+
+        $this->assertSame(2, $this->sentMessages()->count());
+        $this->assertDatabaseCount('notifications', 2);
+    }
+
+    public function test_expiration_command_is_scheduled_at_moroccan_eight_without_overlapping(): void
+    {
+        $events = collect(app(Schedule::class)->events())
+            ->filter(fn ($event): bool => str_contains(
+                $event->command ?? '',
+                'app:send-document-expiration-alerts',
+            ))
+            ->values();
+
+        $this->assertCount(1, $events);
+        $event = $events[0];
+        $this->assertSame('0 8 * * *', $event->expression);
+        $this->assertSame('Africa/Casablanca', $event->timezone);
+        $this->assertTrue($event->withoutOverlapping);
     }
 
     /**
@@ -361,5 +521,22 @@ class DocumentExpirationEmailTest extends TestCase
                 $message->getEnvelope()->getRecipients(),
             ))
             ->all();
+    }
+
+    private function assertMessagesContainCompanyUrl(string $recipientEmail, string $url, int $expectedMessageCount = 4): void
+    {
+        $messages = $this->sentMessages()->filter(
+            fn (SentMessage $message): bool => collect($message->getEnvelope()->getRecipients())
+                ->contains(fn (Address $recipient): bool => $recipient->getAddress() === $recipientEmail),
+        );
+
+        $this->assertSame($expectedMessageCount, $messages->count());
+
+        foreach ($messages as $message) {
+            $htmlBody = (string) $message->getOriginalMessage()->getHtmlBody();
+
+            $this->assertStringContainsString('Consulter le dossier', $htmlBody);
+            $this->assertStringContainsString($url, $htmlBody);
+        }
     }
 }

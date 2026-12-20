@@ -218,6 +218,12 @@ class DocumentExpirationEmailService
                     return 0;
                 }
 
+                $companyUrl = $this->companyUrlForRecipient($recipient, $company);
+
+                if ($companyUrl === null) {
+                    return 0;
+                }
+
                 Notification::send($recipient, new DocumentExpirationAlertNotification(
                     $label,
                     $company->name,
@@ -225,6 +231,7 @@ class DocumentExpirationEmailService
                     $document::class,
                     (string) $document->getKey(),
                     $versionId,
+                    $companyUrl,
                 ));
 
                 return 1;
@@ -232,5 +239,27 @@ class DocumentExpirationEmailService
         }
 
         return $sent;
+    }
+
+    private function companyUrlForRecipient(User $recipient, Company $company): ?string
+    {
+        $prestataire = $company->prestataire;
+
+        if (! $prestataire instanceof User) {
+            return null;
+        }
+
+        if (
+            (int) $recipient->getKey() === (int) $prestataire->getKey()
+            && $recipient->roles()->where('name', 'prestataire')->exists()
+        ) {
+            return route('prestataire.companies.show', ['company' => $company->getKey()]);
+        }
+
+        if (! User::reviewersForPrestataire($prestataire, 'entreprises.view')->whereKey($recipient->getKey())->exists()) {
+            return null;
+        }
+
+        return route('gestionnaire.companies.show', ['company' => $company->getKey()]);
     }
 }
