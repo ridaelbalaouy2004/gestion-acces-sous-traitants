@@ -232,24 +232,20 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
             ->assertRedirect();
         $this->assertSame(CompanyDocument::STATUS_VALIDATED, $document->fresh()->status);
-        $this->assertSame(CompanyBulkEntryRow::STATUS_PENDING, $rows[0]->fresh()->status);
-        $this->assertSame(0, $company->employees()->count());
+        $this->assertSame(
+            array_fill(0, 26, CompanyBulkEntryRow::STATUS_APPROVED),
+            collect($rows)->map(fn (CompanyBulkEntryRow $row): string => $row->fresh()->status)->all(),
+        );
+        $this->assertSame(26, $company->employees()->count());
+        $this->assertSame(CompanyBulkEntryBatch::STATUS_DRAFT, $draftBatch->fresh()->status);
 
         $this->post(route('gestionnaire.employees.bulk.rows.approve', [$batch, $rows[0]]))
             ->assertRedirect(route('gestionnaire.employees.bulk.show', $batch));
-        $this->post(route('gestionnaire.employees.bulk.rows.return', [$batch, $rows[1]]), [
-            'reason' => 'Vérifier le numéro de cadenas.',
-        ])->assertRedirect(route('gestionnaire.employees.bulk.show', $batch));
 
         $this->assertSame(CompanyBulkEntryRow::STATUS_APPROVED, $rows[0]->fresh()->status);
-        $this->assertSame(CompanyBulkEntryRow::STATUS_RETURNED, $rows[1]->fresh()->status);
-        $this->assertSame('Vérifier le numéro de cadenas.', $rows[1]->fresh()->return_reason);
+        $this->assertSame(CompanyBulkEntryRow::STATUS_APPROVED, $rows[1]->fresh()->status);
         $this->assertSame(CompanyDocument::STATUS_VALIDATED, $document->fresh()->status);
-        $this->assertSame(1, $company->employees()->count());
-        $this->assertDatabaseHas('company_bulk_entry_row_histories', [
-            'row_id' => $rows[1]->getKey(),
-            'reason' => 'Vérifier le numéro de cadenas.',
-        ]);
+        $this->assertSame(26, $company->employees()->count());
         $this->assertSame(
             ['Nom', 'Prénom', 'CIN', 'Fonction / poste', 'Numéro de cadenas'],
             $this->readWorkbook($document->fresh()->file_path)[0],
@@ -262,17 +258,15 @@ class CompanyBulkEntryEmployeeWorkflowTest extends TestCase
         $this->get(route('gestionnaire.companies.show', $company))
             ->assertOk()
             ->assertSee('Consulter les données et valider les lignes Excel')
-            ->assertDontSee('Vérifier le numéro de cadenas.');
+            ->assertDontSee('À corriger');
         $this->get(route('gestionnaire.companies.documents.excel.show', [$company, $document]))
             ->assertOk()
             ->assertSee('Approuvée')
-            ->assertSee('À corriger')
-            ->assertSee('Vérifier le numéro de cadenas.');
+            ->assertDontSee('À corriger');
         $this->get($delegatedUrl)
             ->assertOk()
             ->assertSee('Approuvée')
-            ->assertSee('À corriger')
-            ->assertSee('Vérifier le numéro de cadenas.');
+            ->assertDontSee('À corriger');
     }
 
     public function test_company_excel_page_and_existing_review_routes_respect_employee_permissions(): void

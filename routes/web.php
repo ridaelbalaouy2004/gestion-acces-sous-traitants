@@ -404,6 +404,14 @@ Route::middleware([
             ->whereNumber(['company', 'document', 'batchId', 'rowId'])
             ->middleware('manager.permission:entreprises.view')
             ->name('companies.documents.excel.review.rows.return');
+        Route::post('/entreprises/{company}/documents/{document}/revue-excel/lignes/approve-selected', [GestionnaireCompanyDocumentExcelController::class, 'approveSelectedRows'])
+            ->whereNumber(['company', 'document'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.rows.approve-selected');
+        Route::post('/entreprises/{company}/documents/{document}/revue-excel/lignes/return-selected', [GestionnaireCompanyDocumentExcelController::class, 'returnSelectedRows'])
+            ->whereNumber(['company', 'document'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.review.rows.return-selected');
         Route::put('/entreprises/{company}/documents/{document}/revue-excel/importees/{recordId}', [GestionnaireCompanyDocumentExcelController::class, 'updateLegacyRow'])
             ->whereNumber(['company', 'document', 'recordId'])
             ->middleware('manager.permission:entreprises.view')
@@ -436,6 +444,14 @@ Route::middleware([
             ->whereNumber(['company', 'document', 'batchId', 'rowId'])
             ->middleware('manager.permission:entreprises.view')
             ->name('companies.documents.excel.rows.return');
+        Route::post('/entreprises/{company}/documents/{document}/liste-excel/lignes/approve-selected', [GestionnaireCompanyDocumentExcelController::class, 'approveSelectedRows'])
+            ->whereNumber(['company', 'document'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.rows.approve-selected');
+        Route::post('/entreprises/{company}/documents/{document}/liste-excel/lignes/return-selected', [GestionnaireCompanyDocumentExcelController::class, 'returnSelectedRows'])
+            ->whereNumber(['company', 'document'])
+            ->middleware('manager.permission:entreprises.view')
+            ->name('companies.documents.excel.rows.return-selected');
         Route::put('/entreprises/{company}/documents/{document}/liste-excel/importees/{recordId}', [GestionnaireCompanyDocumentExcelController::class, 'updateLegacyRow'])
             ->whereNumber(['company', 'document', 'recordId'])
             ->middleware('manager.permission:entreprises.view')

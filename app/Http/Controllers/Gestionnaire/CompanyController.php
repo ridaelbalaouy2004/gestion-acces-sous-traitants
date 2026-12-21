@@ -9,9 +9,11 @@ use App\Models\Company;
 use App\Models\CompanyDocument;
 use App\Models\CompanyDocumentVersion;
 use App\Models\User;
+use App\Services\CompanyBulkEntryRowApprovalService;
 use App\Services\CompanyListImportService;
 use App\Services\DocumentApprovalAuthorization;
 use App\Services\DocumentExpirationAlertService;
+use App\Services\DocumentRejectionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -336,6 +338,7 @@ class CompanyController extends Controller
         CompanyDocument $document,
         DocumentApprovalAuthorization $approvalAuthorization,
         CompanyListImportService $importService,
+        CompanyBulkEntryRowApprovalService $bulkEntryApprovalService,
         ?int $delegatedPrestataireId = null,
     ): RedirectResponse {
         [$company, $document] = $this->accessibleDocument($request, $company, $document);
@@ -348,8 +351,9 @@ class CompanyController extends Controller
             $manager,
             $approvalAuthorization,
             $importService,
+            $bulkEntryApprovalService,
             $delegatedPrestataireId,
-        ): ?array {
+        ): array {
             $lockedCompany = Company::query()->whereKey($company->getKey())->lockForUpdate()->firstOrFail();
             if ($delegatedPrestataireId !== null) {
                 abort_unless(
@@ -366,7 +370,18 @@ class CompanyController extends Controller
             abort_unless($lockedDocument->status === CompanyDocument::STATUS_PENDING, 409);
             $approvalAuthorization->assertCanApprove($manager, $lockedDocument->versions());
 
-            $importSummary = $importService->importPrepared($lockedCompany, $lockedDocument, $manager);
+            if ($importService->supportsDocument($lockedDocument)) {
+                abort_unless($lockedCompany->is_active, 409, 'Les opérations sont suspendues pour cette entreprise désactivée.');
+            }
+
+            $approvedBulkRows = $bulkEntryApprovalService->approveCurrentDocumentRows(
+                $lockedCompany,
+                $lockedDocument,
+                $manager,
+            );
+            $importSummary = $approvedBulkRows === null
+                ? $importService->importPrepared($lockedCompany, $lockedDocument, $manager)
+                : null;
             $fromStatus = $lockedDocument->status;
             $lockedDocument->update([
                 'status' => CompanyDocument::STATUS_VALIDATED,
@@ -384,13 +399,16 @@ class CompanyController extends Controller
             ]);
             DocumentWorkflowStatus::synchronize($lockedCompany);
 
-            return $importSummary;
+            return [
+                'import_summary' => $importSummary,
+                'approved_bulk_rows' => $approvedBulkRows,
+            ];
         });
 
         return $this->companyDocumentActionRedirect(
             $company,
             $delegatedPrestataireId,
-            $this->documentApprovalStatus($importSummary),
+            $this->documentApprovalStatus($importSummary['import_summary'], $importSummary['approved_bulk_rows']),
         );
     }
 
@@ -401,6 +419,7 @@ class CompanyController extends Controller
         CompanyDocument $document,
         DocumentApprovalAuthorization $approvalAuthorization,
         CompanyListImportService $importService,
+        CompanyBulkEntryRowApprovalService $bulkEntryApprovalService,
     ): RedirectResponse {
         [$prestataire, $company] = $this->accessibleDelegatedCompanyContext($request, $prestataire, $company);
 
@@ -410,6 +429,7 @@ class CompanyController extends Controller
             $document,
             $approvalAuthorization,
             $importService,
+            $bulkEntryApprovalService,
             (int) $prestataire->getKey(),
         );
     }
@@ -419,6 +439,7 @@ class CompanyController extends Controller
         Company $company,
         DocumentApprovalAuthorization $approvalAuthorization,
         CompanyListImportService $importService,
+        CompanyBulkEntryRowApprovalService $bulkEntryApprovalService,
     ): RedirectResponse {
         $company = $this->accessibleCompany($request, $company);
         $manager = $this->currentManager($request);
@@ -430,6 +451,7 @@ class CompanyController extends Controller
             $manager,
             $approvalAuthorization,
             $importService,
+            $bulkEntryApprovalService,
         );
 
         return to_route('gestionnaire.companies.show', $company)
@@ -442,6 +464,7 @@ class CompanyController extends Controller
         Company $company,
         DocumentApprovalAuthorization $approvalAuthorization,
         CompanyListImportService $importService,
+        CompanyBulkEntryRowApprovalService $bulkEntryApprovalService,
     ): RedirectResponse {
         [$prestataire, $company] = $this->accessibleDelegatedCompanyContext($request, $prestataire, $company);
         $manager = $this->currentManager($request);
@@ -453,6 +476,7 @@ class CompanyController extends Controller
             $manager,
             $approvalAuthorization,
             $importService,
+            $bulkEntryApprovalService,
             (int) $prestataire->getKey(),
             true,
         );
@@ -462,7 +486,7 @@ class CompanyController extends Controller
     }
 
     /**
-     * @return array{validated: int, ignored: int, created: int, duplicates: int, rejected: int, errors: array<int, string>}
+     * @return array{validated: int, ignored: int, created: int, duplicates: int, rejected: int, bulk_approved: int, errors: array<int, string>}
      */
     private function validateSelectedDocuments(
         Request $request,
@@ -470,6 +494,7 @@ class CompanyController extends Controller
         User $manager,
         DocumentApprovalAuthorization $approvalAuthorization,
         CompanyListImportService $importService,
+        CompanyBulkEntryRowApprovalService $bulkEntryApprovalService,
         ?int $delegatedPrestataireId = null,
         bool $ignoreStaleStatuses = false,
     ): array {
@@ -488,6 +513,7 @@ class CompanyController extends Controller
             $manager,
             $approvalAuthorization,
             $importService,
+            $bulkEntryApprovalService,
             $documentIds,
             $delegatedPrestataireId,
             $ignoreStaleStatuses,
@@ -540,11 +566,27 @@ class CompanyController extends Controller
                 'created' => 0,
                 'duplicates' => 0,
                 'rejected' => 0,
+                'bulk_approved' => 0,
                 'errors' => [],
             ];
 
             foreach ($pendingDocuments as $document) {
-                $importSummary = $importService->importPrepared($lockedCompany, $document, $manager);
+                if ($importService->supportsDocument($document)) {
+                    abort_unless($lockedCompany->is_active, 409, 'Les opérations sont suspendues pour cette entreprise désactivée.');
+                }
+
+                $approvedBulkRows = $bulkEntryApprovalService->approveCurrentDocumentRows(
+                    $lockedCompany,
+                    $document,
+                    $manager,
+                );
+                $importSummary = $approvedBulkRows === null
+                    ? $importService->importPrepared($lockedCompany, $document, $manager)
+                    : null;
+
+                if ($approvedBulkRows !== null) {
+                    $importTotals['bulk_approved'] += $approvedBulkRows;
+                }
 
                 if ($importSummary !== null) {
                     $importTotals['created'] += $importSummary['created_count'];
@@ -585,6 +627,7 @@ class CompanyController extends Controller
                 'created' => $importTotals['created'],
                 'duplicates' => $importTotals['duplicates'],
                 'rejected' => $importTotals['rejected'],
+                'bulk_approved' => $importTotals['bulk_approved'],
                 'errors' => $importTotals['errors'],
             ];
         });
@@ -592,6 +635,7 @@ class CompanyController extends Controller
 
     public function rejectDocument(
         Request $request,
+        DocumentRejectionService $rejectionService,
         Company $company,
         CompanyDocument $document,
         ?int $delegatedPrestataireId = null,
@@ -607,7 +651,7 @@ class CompanyController extends Controller
             'reason.min' => 'Le motif doit contenir au moins 10 caractères.',
         ]);
 
-        DB::transaction(function () use ($company, $document, $manager, $validated, $delegatedPrestataireId): void {
+        DB::transaction(function () use ($company, $document, $manager, $validated, $delegatedPrestataireId, $rejectionService): void {
             $lockedCompany = Company::query()->whereKey($company->getKey())->lockForUpdate()->firstOrFail();
             if ($delegatedPrestataireId !== null) {
                 abort_unless(
@@ -623,26 +667,12 @@ class CompanyController extends Controller
                 ->firstOrFail();
             abort_unless($lockedDocument->status === CompanyDocument::STATUS_PENDING, 409);
 
-            $statusBeforeRejection = DocumentWorkflowStatus::statusBeforeDocumentRejection($lockedCompany);
-            $fromStatus = $lockedDocument->status;
-            $lockedDocument->update([
-                'status' => CompanyDocument::STATUS_REJECTED,
-                'rejection_reason' => $validated['reason'],
-                'validated_by' => $manager->getKey(),
-                'validated_at' => now(),
-            ]);
-            $lockedCompany->reviewHistory()->create([
-                'company_document_id' => $lockedDocument->getKey(),
-                'user_id' => $manager->getKey(),
-                'action' => 'document_rejected',
-                'from_status' => $fromStatus,
-                'to_status' => CompanyDocument::STATUS_REJECTED,
-                'reason' => $validated['reason'],
-                'metadata' => [
-                    'dossier_status_before_document_rejection' => $statusBeforeRejection,
-                ],
-            ]);
-            DocumentWorkflowStatus::synchronize($lockedCompany);
+            $rejectionService->rejectDocument(
+                $lockedCompany,
+                $lockedDocument,
+                $validated['reason'],
+                $manager,
+            );
         });
 
         return $this->companyDocumentActionRedirect($company, $delegatedPrestataireId, 'Le document a été rejeté.');
@@ -650,13 +680,20 @@ class CompanyController extends Controller
 
     public function rejectDelegatedDocument(
         Request $request,
+        DocumentRejectionService $rejectionService,
         User $prestataire,
         Company $company,
         CompanyDocument $document,
     ): RedirectResponse {
         [$prestataire, $company] = $this->accessibleDelegatedCompanyContext($request, $prestataire, $company);
 
-        return $this->rejectDocument($request, $company, $document, (int) $prestataire->getKey());
+        return $this->rejectDocument(
+            $request,
+            $rejectionService,
+            $company,
+            $document,
+            (int) $prestataire->getKey(),
+        );
     }
 
     public function downloadDocument(Request $request, Company $company, CompanyDocument $document): StreamedResponse
@@ -742,9 +779,13 @@ class CompanyController extends Controller
     /**
      * @param  array<string, mixed>|null  $summary
      */
-    private function documentApprovalStatus(?array $summary): string
+    private function documentApprovalStatus(?array $summary, ?int $approvedBulkRows = null): string
     {
         $status = 'Le document a été validé indépendamment des autres documents et des informations de l’entreprise.';
+
+        if ($approvedBulkRows !== null) {
+            $status .= ' '.$approvedBulkRows.' ligne(s) de la version Excel courante approuvée(s).';
+        }
 
         if ($summary === null) {
             return $status;
@@ -764,7 +805,7 @@ class CompanyController extends Controller
     }
 
     /**
-     * @param  array{validated: int, ignored: int, created: int, duplicates: int, rejected: int, errors: array<int, string>}  $result
+     * @param  array{validated: int, ignored: int, created: int, duplicates: int, rejected: int, bulk_approved: int, errors: array<int, string>}  $result
      */
     private function selectedDocumentsApprovalStatus(array $result): string
     {
@@ -777,6 +818,10 @@ class CompanyController extends Controller
         if ($result['ignored'] > 0) {
             $status .= '. '.$result['ignored'].' document'.($result['ignored'] === 1 ? ' ignoré' : 's ignorés')
                 .' car '.($result['ignored'] === 1 ? 'il n’était' : 'ils n’étaient').' plus en attente';
+        }
+
+        if ($result['bulk_approved'] > 0) {
+            $status .= '. '.$result['bulk_approved'].' ligne(s) Excel approuvée(s)';
         }
 
         $status .= '.';

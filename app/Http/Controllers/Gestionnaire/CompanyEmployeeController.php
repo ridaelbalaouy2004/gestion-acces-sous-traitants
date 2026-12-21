@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Notifications\CompanyEmployeeWorkflowNotification;
 use App\Services\DocumentApprovalAuthorization;
 use App\Services\DocumentExpirationAlertService;
+use App\Services\DocumentRejectionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -519,6 +520,7 @@ class CompanyEmployeeController extends Controller
 
     public function rejectDocument(
         Request $request,
+        DocumentRejectionService $rejectionService,
         CompanyEmployee $employee,
         CompanyEmployeeDocument $document,
         ?int $delegatedPrestataireId = null,
@@ -532,7 +534,7 @@ class CompanyEmployeeController extends Controller
             'reason.min' => 'Le motif doit contenir au moins 10 caractères.',
         ]);
 
-        DB::transaction(function () use ($employee, $document, $manager, $validated, $delegatedPrestataireId): void {
+        DB::transaction(function () use ($employee, $document, $manager, $validated, $delegatedPrestataireId, $rejectionService): void {
             $this->lockValidatedCompany($employee->company_id, $delegatedPrestataireId);
             $lockedEmployee = CompanyEmployee::query()
                 ->whereKey($employee->getKey())
@@ -544,34 +546,12 @@ class CompanyEmployeeController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
             abort_unless($lockedDocument->status === CompanyEmployeeDocument::STATUS_PENDING, 409);
-            $statusBeforeRejection = DocumentWorkflowStatus::statusBeforeDocumentRejection($lockedEmployee);
-            $fromStatus = $lockedDocument->status;
-            $lockedDocument->update([
-                'status' => CompanyEmployeeDocument::STATUS_REJECTED,
-                'rejection_reason' => $validated['reason'],
-                'validated_by' => $manager->getKey(),
-                'validated_at' => now(),
-            ]);
-            $lockedEmployee->history()->create([
-                'company_employee_document_id' => $lockedDocument->getKey(),
-                'user_id' => $manager->getKey(),
-                'action' => 'document_rejected',
-                'from_status' => $fromStatus,
-                'to_status' => CompanyEmployeeDocument::STATUS_REJECTED,
-                'reason' => $validated['reason'],
-                'metadata' => [
-                    'dossier_status_before_document_rejection' => $statusBeforeRejection,
-                ],
-            ]);
-            DocumentWorkflowStatus::synchronize($lockedEmployee);
-
-            $lockedEmployee->loadMissing('company.prestataire');
-            $lockedEmployee->company->prestataire->notify(new CompanyEmployeeWorkflowNotification(
+            $rejectionService->rejectDocument(
                 $lockedEmployee,
-                CompanyEmployeeWorkflowNotification::EVENT_DOCUMENT_REJECTED,
                 $lockedDocument,
                 $validated['reason'],
-            ));
+                $manager,
+            );
         });
 
         return $this->employeeActionRedirect(
@@ -583,13 +563,20 @@ class CompanyEmployeeController extends Controller
 
     public function rejectDelegatedDocument(
         Request $request,
+        DocumentRejectionService $rejectionService,
         User $prestataire,
         CompanyEmployee $employee,
         CompanyEmployeeDocument $document,
     ): RedirectResponse {
         [$prestataire, $employee] = $this->accessibleDelegatedEmployeeContext($request, $prestataire, $employee);
 
-        return $this->rejectDocument($request, $employee, $document, (int) $prestataire->getKey());
+        return $this->rejectDocument(
+            $request,
+            $rejectionService,
+            $employee,
+            $document,
+            (int) $prestataire->getKey(),
+        );
     }
 
     public function downloadDocument(

@@ -12,3 +12,8 @@ Schedule::command('app:send-document-expiration-alerts')
     ->dailyAt('08:00')
     ->timezone('Africa/Casablanca')
     ->withoutOverlapping();
+
+Schedule::command('app:reject-expired-documents')
+    ->dailyAt('08:00')
+    ->timezone('Africa/Casablanca')
+    ->withoutOverlapping();

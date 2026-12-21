@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\Company;
 use App\Models\CompanyBulkEntryBatch;
 use App\Models\CompanyBulkEntryRow;
 use App\Models\CompanyBulkEntryRowHistory;
+use App\Models\CompanyDocument;
 use App\Models\CompanyEmployee;
 use App\Models\CompanyEmployeeDocument;
 use App\Models\CompanyMachinery;
@@ -19,6 +21,120 @@ use LogicException;
 class CompanyBulkEntryRowApprovalService
 {
     public function __construct(private CompanyBulkEntrySchema $schema) {}
+
+    public function approveCurrentDocumentRows(
+        Company $company,
+        CompanyDocument $document,
+        User $reviewer,
+    ): ?int {
+        return DB::transaction(function () use ($company, $document, $reviewer): ?int {
+            $lockedCompany = Company::query()
+                ->whereKey($company->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $lockedDocument = CompanyDocument::query()
+                ->whereKey($document->getKey())
+                ->where('company_id', $lockedCompany->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $module = $this->schema->moduleForDocumentType($lockedDocument->type);
+
+            if ($module === null) {
+                return null;
+            }
+
+            abort_unless($lockedCompany->is_active, 409, 'Les opérations sont suspendues pour cette entreprise désactivée.');
+            abort_unless(
+                $lockedDocument->status === CompanyDocument::STATUS_PENDING,
+                409,
+                'Seul un document en attente peut être validé.',
+            );
+
+            $version = $lockedDocument->versions()
+                ->where('is_current', true)
+                ->orderByDesc('version')
+                ->lockForUpdate()
+                ->first();
+
+            $batchesQuery = CompanyBulkEntryBatch::query()
+                ->where('company_id', $lockedCompany->getKey())
+                ->where('module', $module);
+
+            if ($version === null) {
+                $batchesQuery
+                    ->where('source_document_id', $lockedDocument->getKey())
+                    ->whereNull('source_document_version_id')
+                    ->whereIn('source', [
+                        CompanyBulkEntryBatch::SOURCE_MANUAL,
+                        CompanyBulkEntryBatch::SOURCE_EXCEL,
+                    ]);
+            } else {
+                abort_unless(
+                    $version->file_path === $lockedDocument->file_path,
+                    409,
+                    'La version Excel courante du document est incohérente.',
+                );
+                $batchesQuery->where(function ($query) use ($lockedDocument, $version): void {
+                    $query->where('source_document_version_id', $version->getKey())
+                        ->orWhere(function ($manualQuery) use ($lockedDocument, $version): void {
+                            $manualQuery
+                                ->whereNull('source_document_version_id')
+                                ->where('source', CompanyBulkEntryBatch::SOURCE_MANUAL)
+                                ->where('source_document_id', $lockedDocument->getKey())
+                                ->where('created_at', '>=', $version->uploaded_at ?? $version->created_at);
+                        });
+                });
+            }
+
+            $batches = $batchesQuery
+                ->with(['rows' => fn ($query) => $query->orderBy('id')->lockForUpdate()])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($batches->isEmpty()) {
+                return null;
+            }
+
+            $permission = match ($module) {
+                CompanyBulkEntryBatch::MODULE_EMPLOYEES => 'employees.validate',
+                CompanyBulkEntryBatch::MODULE_MACHINERY => 'machinery.approve',
+                CompanyBulkEntryBatch::MODULE_TOOLING => 'toolings.approve',
+                default => null,
+            };
+            abort_unless($permission !== null && $reviewer->hasPermission($permission), 403);
+
+            $rows = $batches->flatMap(function (CompanyBulkEntryBatch $batch) {
+                if ($batch->status === CompanyBulkEntryBatch::STATUS_DRAFT) {
+                    if ($batch->source_document_version_id !== null) {
+                        throw ValidationException::withMessages([
+                            'excel_rows' => 'Soumettez toutes les lignes Excel de la version courante avant de valider le document.',
+                        ]);
+                    }
+
+                    return collect();
+                }
+
+                if ($batch->rows->contains(
+                    fn (CompanyBulkEntryRow $row): bool => $row->status === CompanyBulkEntryRow::STATUS_RETURNED,
+                )) {
+                    throw ValidationException::withMessages([
+                        'excel_rows' => 'Corrigez et soumettez les lignes retournées avant de valider le document Excel.',
+                    ]);
+                }
+
+                return $batch->rows->where('status', CompanyBulkEntryRow::STATUS_PENDING);
+            });
+
+            $pendingRows = $rows->values();
+
+            foreach ($pendingRows as $row) {
+                $this->approve($row, $reviewer);
+            }
+
+            return $pendingRows->count();
+        });
+    }
 
     public function approve(CompanyBulkEntryRow $row, User $reviewer): CompanyBulkEntryRow
     {

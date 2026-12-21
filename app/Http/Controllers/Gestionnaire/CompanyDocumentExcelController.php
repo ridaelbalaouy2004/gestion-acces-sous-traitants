@@ -8,6 +8,7 @@ use App\Models\Company;
 use App\Models\CompanyBulkEntryBatch;
 use App\Models\CompanyBulkEntryRow;
 use App\Models\CompanyDocument;
+use App\Models\CompanyDocumentVersion;
 use App\Models\CompanyEmployee;
 use App\Models\CompanyMachinery;
 use App\Models\CompanyTooling;
@@ -21,6 +22,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator as Paginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class CompanyDocumentExcelController extends Controller
@@ -44,7 +47,8 @@ class CompanyDocumentExcelController extends Controller
             $document,
             $definitions,
         );
-        $bulkEntries = $this->bulkEntries($company, $document, $module);
+        $currentVersion = $document->currentVersionData();
+        $bulkEntries = $this->bulkEntries($company, $document, $module, $currentVersion);
         $entries = $legacyEntries
             ->concat($bulkEntries)
             ->sortBy(fn (array $entry): int => (int) $entry['line_number'])
@@ -60,7 +64,7 @@ class CompanyDocumentExcelController extends Controller
         $rows->withQueryString();
         $permissions = $this->permissionsForModule($module);
 
-        $document->setRelation('currentVersion', $document->currentVersionData());
+        $document->setRelation('currentVersion', $currentVersion);
 
         return $this->page('gestionnaire.companies.excel-list', [
             'company' => $company,
@@ -73,7 +77,13 @@ class CompanyDocumentExcelController extends Controller
             'canApprove' => $manager->hasPermission($permissions['approve']),
             'canReturn' => $manager->hasPermission($permissions['reject']),
             'canDownload' => $manager->hasPermission('entreprises.download'),
-            'canAddRows' => $manager->hasPermission($permissions['edit']),
+            'canAddRows' => $manager->hasPermission($permissions['edit'])
+                && $company->is_active
+                && $document->status === CompanyDocument::STATUS_PENDING,
+            'canSelectRows' => ($manager->hasPermission($permissions['approve'])
+                    || $manager->hasPermission($permissions['reject']))
+                && $company->is_active
+                && $document->status === CompanyDocument::STATUS_PENDING,
         ], $manager);
     }
 
@@ -88,8 +98,9 @@ class CompanyDocumentExcelController extends Controller
         $manager = $this->currentManager($request);
         $module = $this->module($document, $schema);
         $this->authorizeModule($manager, $module, 'edit');
+        $this->assertDocumentWritable($company, $document);
         $data = $request->validate($schema->rules($module));
-        $batch = $this->activeBatch($company, $document, $module);
+        $batch = $this->activeBatch($company, $document, $module, $document->currentVersionData());
 
         if ($batch !== null) {
             $rowWorkflow->addReviewRow($batch, $manager, $data);
@@ -122,7 +133,9 @@ class CompanyDocumentExcelController extends Controller
         $manager = $this->currentManager($request);
         $module = $this->module($document, $schema);
         $this->authorizeModule($manager, $module, 'edit');
+        $this->assertDocumentWritable($company, $document);
         $batch = $this->documentBatch($company, $document, $module, $batchId);
+        $this->assertCurrentBatch($batch, $document);
         $row = $batch->rows()->whereKey($rowId)->firstOrFail();
         $rules = ['data' => ['required', 'array']];
 
@@ -150,7 +163,9 @@ class CompanyDocumentExcelController extends Controller
         $manager = $this->currentManager($request);
         $module = $this->module($document, $schema);
         $this->authorizeModule($manager, $module, 'edit');
+        $this->assertDocumentWritable($company, $document);
         $batch = $this->documentBatch($company, $document, $module, $batchId);
+        $this->assertCurrentBatch($batch, $document);
         $row = $batch->rows()->whereKey($rowId)->firstOrFail();
         $rowWorkflow->removeReviewRow($row, $manager);
 
@@ -171,7 +186,9 @@ class CompanyDocumentExcelController extends Controller
         $manager = $this->currentManager($request);
         $module = $this->module($document, $schema);
         $this->authorizeModule($manager, $module, 'approve');
+        $this->assertDocumentWritable($company, $document);
         $batch = $this->documentBatch($company, $document, $module, $batchId);
+        $this->assertCurrentBatch($batch, $document);
         $row = $batch->rows()->whereKey($rowId)->firstOrFail();
         $approvalService->approve($row, $manager);
 
@@ -192,7 +209,9 @@ class CompanyDocumentExcelController extends Controller
         $manager = $this->currentManager($request);
         $module = $this->module($document, $schema);
         $this->authorizeModule($manager, $module, 'reject');
+        $this->assertDocumentWritable($company, $document);
         $batch = $this->documentBatch($company, $document, $module, $batchId);
+        $this->assertCurrentBatch($batch, $document);
         $row = $batch->rows()->whereKey($rowId)->firstOrFail();
         $validated = $request->validate([
             'reason' => ['required', 'string', 'max:5000'],
@@ -201,6 +220,61 @@ class CompanyDocumentExcelController extends Controller
 
         return $this->showRedirect($request, $company, $document)
             ->with('status', 'La ligne a été retournée avec son motif, sans modifier le statut du document.');
+    }
+
+    public function approveSelectedRows(
+        Request $request,
+        Company $company,
+        CompanyDocument $document,
+        CompanyBulkEntrySchema $schema,
+        CompanyBulkEntryRowApprovalService $approvalService,
+    ): RedirectResponse {
+        $validated = $request->validate([
+            'row_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'row_ids.*' => ['required', 'integer', 'distinct'],
+        ]);
+        $manager = $this->currentManager($request);
+
+        return $this->processSelectedRows(
+            $request,
+            $company,
+            $document,
+            $schema,
+            $manager,
+            $validated['row_ids'],
+            'approve',
+            fn (CompanyBulkEntryRow $row, User $reviewer) => $approvalService->approve($row, $reviewer),
+        );
+    }
+
+    public function returnSelectedRows(
+        Request $request,
+        Company $company,
+        CompanyDocument $document,
+        CompanyBulkEntrySchema $schema,
+        CompanyBulkEntryRowWorkflowService $rowWorkflow,
+    ): RedirectResponse {
+        $validated = $request->validate([
+            'row_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'row_ids.*' => ['required', 'integer', 'distinct'],
+            'reason' => ['required', 'string', 'max:5000'],
+        ]);
+        $manager = $this->currentManager($request);
+
+        return $this->processSelectedRows(
+            $request,
+            $company,
+            $document,
+            $schema,
+            $manager,
+            $validated['row_ids'],
+            'reject',
+            fn (CompanyBulkEntryRow $row, User $reviewer) => $rowWorkflow->returnRow(
+                $row,
+                $reviewer,
+                $validated['reason'],
+            ),
+        );
     }
 
     public function updateLegacyRow(
@@ -280,8 +354,12 @@ class CompanyDocumentExcelController extends Controller
     /**
      * @return Collection<int, array<string, mixed>>
      */
-    private function bulkEntries(Company $company, CompanyDocument $document, string $module): Collection
-    {
+    private function bulkEntries(
+        Company $company,
+        CompanyDocument $document,
+        string $module,
+        ?CompanyDocumentVersion $currentVersion,
+    ): Collection {
         $batches = CompanyBulkEntryBatch::query()
             ->where('company_id', $company->getKey())
             ->where('module', $module)
@@ -292,7 +370,7 @@ class CompanyDocumentExcelController extends Controller
                         ->where('company_document_id', $document->getKey()));
             })
             ->with([
-                'sourceDocumentVersion:id,company_document_id,version,file_name',
+                'sourceDocumentVersion:id,company_document_id,version,file_name,uploaded_at,created_at',
                 'rows' => fn ($query) => $query
                     ->where('status', '!=', CompanyBulkEntryRow::STATUS_REMOVED)
                     ->with('history.user:id,name')
@@ -314,13 +392,22 @@ class CompanyDocumentExcelController extends Controller
                 'status' => $row->status,
                 'return_reason' => $row->return_reason,
                 'history' => $row->history,
+                'current_batch' => $this->isCurrentBatch($batch, $document, $currentVersion),
+                'selectable' => $this->isCurrentBatch($batch, $document, $currentVersion)
+                    && $company->is_active
+                    && $document->status === CompanyDocument::STATUS_PENDING
+                    && $row->status === CompanyBulkEntryRow::STATUS_PENDING,
             ],
         ));
     }
 
-    private function activeBatch(Company $company, CompanyDocument $document, string $module): ?CompanyBulkEntryBatch
-    {
-        return $company->bulkEntryBatches()
+    private function activeBatch(
+        Company $company,
+        CompanyDocument $document,
+        string $module,
+        ?CompanyDocumentVersion $currentVersion,
+    ): ?CompanyBulkEntryBatch {
+        $batch = $company->bulkEntryBatches()
             ->where('module', $module)
             ->where('source_document_id', $document->getKey())
             ->whereIn('status', [
@@ -329,6 +416,10 @@ class CompanyDocumentExcelController extends Controller
             ])
             ->orderByDesc('id')
             ->first();
+
+        return $batch !== null && $this->isCurrentBatch($batch, $document, $currentVersion)
+            ? $batch
+            : null;
     }
 
     private function documentBatch(
@@ -343,6 +434,151 @@ class CompanyDocumentExcelController extends Controller
             ->where('source_document_id', $document->getKey())
             ->where('status', '!=', CompanyBulkEntryBatch::STATUS_DRAFT)
             ->firstOrFail();
+    }
+
+    private function assertDocumentWritable(Company $company, CompanyDocument $document): void
+    {
+        abort_unless($company->is_active, 409, 'Les opérations sont suspendues pour cette entreprise désactivée.');
+        abort_unless(
+            $document->status === CompanyDocument::STATUS_PENDING,
+            409,
+            'Seul un document en attente peut être modifié ou traité.',
+        );
+    }
+
+    private function assertCurrentBatch(CompanyBulkEntryBatch $batch, CompanyDocument $document): void
+    {
+        abort_unless(
+            $this->isCurrentBatch($batch, $document, $document->currentVersionData()),
+            409,
+            'Cette liste appartient à une ancienne version du document et ne peut plus être modifiée.',
+        );
+    }
+
+    private function isCurrentBatch(
+        CompanyBulkEntryBatch $batch,
+        CompanyDocument $document,
+        ?CompanyDocumentVersion $currentVersion,
+    ): bool {
+        if ($batch->source_document_version_id !== null) {
+            return $currentVersion !== null
+                && (int) $batch->source_document_version_id === (int) $currentVersion->getKey();
+        }
+
+        if ((int) $batch->source_document_id !== (int) $document->getKey()) {
+            return false;
+        }
+
+        if ($currentVersion === null) {
+            return in_array($batch->source, [
+                CompanyBulkEntryBatch::SOURCE_MANUAL,
+                CompanyBulkEntryBatch::SOURCE_EXCEL,
+            ], true);
+        }
+
+        if ($batch->source !== CompanyBulkEntryBatch::SOURCE_MANUAL) {
+            return false;
+        }
+
+        $currentVersionUploadedAt = $currentVersion->uploaded_at ?? $currentVersion->created_at;
+
+        return $batch->created_at !== null
+            && $currentVersionUploadedAt !== null
+            && $batch->created_at->greaterThanOrEqualTo($currentVersionUploadedAt);
+    }
+
+    /**
+     * @param  array<int, int|string>  $rowIds
+     */
+    private function processSelectedRows(
+        Request $request,
+        Company $company,
+        CompanyDocument $document,
+        CompanyBulkEntrySchema $schema,
+        User $manager,
+        array $rowIds,
+        string $ability,
+        callable $process,
+    ): RedirectResponse {
+        [$company, $document] = $this->accessibleDocument($request, $company, $document);
+        $module = $this->module($document, $schema);
+        $this->authorizeModule($manager, $module, $ability);
+
+        $result = DB::transaction(function () use (
+            $company,
+            $document,
+            $module,
+            $manager,
+            $rowIds,
+            $process,
+        ): array {
+            $lockedCompany = Company::query()
+                ->whereKey($company->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $lockedDocument = CompanyDocument::query()
+                ->whereKey($document->getKey())
+                ->where('company_id', $lockedCompany->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $this->assertDocumentWritable($lockedCompany, $lockedDocument);
+            $currentVersion = $lockedDocument->currentVersionData();
+            $rows = CompanyBulkEntryRow::query()
+                ->whereIn('id', $rowIds)
+                ->whereHas('batch', function (Builder $query) use ($lockedCompany, $lockedDocument, $module): void {
+                    $query->where('company_id', $lockedCompany->getKey())
+                        ->where('module', $module)
+                        ->where(function (Builder $batchQuery) use ($lockedDocument): void {
+                            $batchQuery->where('source_document_id', $lockedDocument->getKey())
+                                ->orWhereHas('sourceDocumentVersion', fn (Builder $versionQuery) => $versionQuery
+                                    ->where('company_document_id', $lockedDocument->getKey()));
+                        });
+                })
+                ->with('batch.sourceDocumentVersion:id,company_document_id,version,file_name,uploaded_at,created_at')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            abort_unless(
+                $rows->count() === count($rowIds),
+                422,
+                'Une ou plusieurs lignes sélectionnées ne sont pas associées à ce document.',
+            );
+
+            $eligiblePendingRows = $rows
+                ->filter(fn (CompanyBulkEntryRow $row): bool => $row->status === CompanyBulkEntryRow::STATUS_PENDING
+                    && $this->isCurrentBatch($row->batch, $lockedDocument, $currentVersion))
+                ->values();
+            $ignored = count($rowIds) - $eligiblePendingRows->count();
+            $processed = 0;
+            $errors = [];
+
+            foreach ($eligiblePendingRows as $row) {
+                try {
+                    $process($row, $manager);
+                    $processed++;
+                } catch (ValidationException $exception) {
+                    $errors[] = collect($exception->errors())->flatten()->first()
+                        ?? 'La ligne ne peut pas être traitée dans son état actuel.';
+                    $ignored++;
+                }
+            }
+
+            return [
+                'processed' => $processed,
+                'ignored' => $ignored,
+                'errors' => $errors,
+            ];
+        });
+
+        $actionLabel = $ability === 'approve' ? 'approuvée(s)' : 'retournée(s)';
+        $status = $result['processed'].' ligne(s) '.$actionLabel.'. '.$result['ignored'].' ligne(s) ignorée(s).';
+
+        if ($result['errors'] !== []) {
+            $status .= ' '.implode(' ', array_unique($result['errors']));
+        }
+
+        return $this->showRedirect($request, $company, $document)->with('status', $status);
     }
 
     /**
@@ -419,8 +655,14 @@ class CompanyDocumentExcelController extends Controller
         $route = $request->routeIs('gestionnaire.companies.documents.excel.review.*')
             ? 'gestionnaire.companies.documents.excel.review.show'
             : 'gestionnaire.companies.documents.excel.show';
+        $page = $request->integer('page', 1);
+        $parameters = [$company, $document];
 
-        return to_route($route, [$company, $document]);
+        if ($page > 1) {
+            $parameters['page'] = $page;
+        }
+
+        return to_route($route, $parameters);
     }
 
     /**

@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Notifications\CompanyToolingWorkflowNotification;
 use App\Services\DocumentApprovalAuthorization;
 use App\Services\DocumentExpirationAlertService;
+use App\Services\DocumentRejectionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -410,6 +411,7 @@ class CompanyToolingController extends Controller
 
     public function rejectDocument(
         Request $request,
+        DocumentRejectionService $rejectionService,
         CompanyTooling $tooling,
         CompanyToolingDocument $document,
     ): RedirectResponse {
@@ -422,7 +424,7 @@ class CompanyToolingController extends Controller
             'reason.min' => 'Le motif doit contenir au moins 10 caractères.',
         ]);
 
-        DB::transaction(function () use ($tooling, $document, $manager, $validated): void {
+        DB::transaction(function () use ($tooling, $document, $manager, $validated, $rejectionService): void {
             $this->lockValidatedCompany($tooling->company_id);
             $lockedTooling = CompanyTooling::query()
                 ->whereKey($tooling->getKey())
@@ -434,35 +436,12 @@ class CompanyToolingController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
             abort_unless($lockedDocument->status === CompanyToolingDocument::STATUS_PENDING, 409);
-            $statusBeforeRejection = DocumentWorkflowStatus::statusBeforeDocumentRejection($lockedTooling);
-
-            $fromStatus = $lockedDocument->status;
-            $lockedDocument->update([
-                'status' => CompanyToolingDocument::STATUS_REJECTED,
-                'rejection_reason' => $validated['reason'],
-                'validated_by' => $manager->getKey(),
-                'validated_at' => now(),
-            ]);
-            $lockedTooling->history()->create([
-                'company_tooling_document_id' => $lockedDocument->getKey(),
-                'user_id' => $manager->getKey(),
-                'action' => 'document_rejected',
-                'from_status' => $fromStatus,
-                'to_status' => CompanyToolingDocument::STATUS_REJECTED,
-                'reason' => $validated['reason'],
-                'metadata' => [
-                    'dossier_status_before_document_rejection' => $statusBeforeRejection,
-                ],
-            ]);
-            DocumentWorkflowStatus::synchronize($lockedTooling);
-
-            $lockedTooling->loadMissing('company.prestataire');
-            $lockedTooling->company->prestataire->notify(new CompanyToolingWorkflowNotification(
+            $rejectionService->rejectDocument(
                 $lockedTooling,
-                CompanyToolingWorkflowNotification::EVENT_DOCUMENT_REJECTED,
                 $lockedDocument,
                 $validated['reason'],
-            ));
+                $manager,
+            );
         });
 
         return to_route('gestionnaire.toolings.show', $tooling)

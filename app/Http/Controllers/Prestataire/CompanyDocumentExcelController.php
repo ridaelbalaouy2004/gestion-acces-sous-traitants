@@ -41,6 +41,9 @@ class CompanyDocumentExcelController extends Controller
             $batch,
             $schema,
         );
+        $isCurrentVersion = $version->is_current
+            && $version->file_path === $document->file_path
+            && $document->status === CompanyDocument::STATUS_PENDING;
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:100'],
         ]);
@@ -61,12 +64,14 @@ class CompanyDocumentExcelController extends Controller
             ->orderBy('id')
             ->paginate(50)
             ->withQueryString();
-        $editableRows = $batch->rows()
-            ->whereIn('status', [
-                CompanyBulkEntryRow::STATUS_DRAFT,
-                CompanyBulkEntryRow::STATUS_RETURNED,
-            ])
-            ->count();
+        $editableRows = $isCurrentVersion
+            ? $batch->rows()
+                ->whereIn('status', [
+                    CompanyBulkEntryRow::STATUS_DRAFT,
+                    CompanyBulkEntryRow::STATUS_RETURNED,
+                ])
+                ->count()
+            : 0;
         $rowErrors = $rows->getCollection()->mapWithKeys(
             fn (CompanyBulkEntryRow $row): array => [
                 $row->getKey() => $schema->fieldErrors($batch->module, $row->data),
@@ -84,7 +89,8 @@ class CompanyDocumentExcelController extends Controller
                 ->where('status', '!=', CompanyBulkEntryRow::STATUS_REMOVED)
                 ->count(),
             'editableRowCount' => $editableRows,
-            'canAddRows' => $batch->status === CompanyBulkEntryBatch::STATUS_DRAFT,
+            'canAddRows' => $isCurrentVersion && $batch->status === CompanyBulkEntryBatch::STATUS_DRAFT,
+            'canEditRows' => $isCurrentVersion,
             'rowErrors' => $rowErrors,
             'search' => $search,
             'provider' => $provider,
@@ -107,6 +113,13 @@ class CompanyDocumentExcelController extends Controller
             $version,
             $batch,
             $schema,
+        );
+        abort_unless(
+            $version->is_current
+                && $version->file_path === $document->file_path
+                && $document->status === CompanyDocument::STATUS_PENDING,
+            409,
+            'Seules les lignes de la version courante d’un document en attente peuvent être modifiées ou soumises.',
         );
         $moduleRules = $schema->rules($batch->module);
         $fields = array_keys($moduleRules);

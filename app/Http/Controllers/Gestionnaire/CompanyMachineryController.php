@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Notifications\CompanyMachineryWorkflowNotification;
 use App\Services\DocumentApprovalAuthorization;
 use App\Services\DocumentExpirationAlertService;
+use App\Services\DocumentRejectionService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
@@ -420,6 +421,7 @@ class CompanyMachineryController extends Controller
 
     public function rejectDocument(
         Request $request,
+        DocumentRejectionService $rejectionService,
         CompanyMachinery $machinery,
         CompanyMachineryDocument $document,
     ): RedirectResponse {
@@ -432,7 +434,7 @@ class CompanyMachineryController extends Controller
             'reason.min' => 'Le motif doit contenir au moins 10 caractères.',
         ]);
 
-        DB::transaction(function () use ($machinery, $document, $manager, $validated): void {
+        DB::transaction(function () use ($machinery, $document, $manager, $validated, $rejectionService): void {
             $this->lockValidatedCompany($machinery->company_id);
             $lockedMachinery = CompanyMachinery::query()
                 ->whereKey($machinery->getKey())
@@ -444,34 +446,12 @@ class CompanyMachineryController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
             abort_unless($lockedDocument->status === CompanyMachineryDocument::STATUS_PENDING, 409);
-            $statusBeforeRejection = DocumentWorkflowStatus::statusBeforeDocumentRejection($lockedMachinery);
-            $fromStatus = $lockedDocument->status;
-            $lockedDocument->update([
-                'status' => CompanyMachineryDocument::STATUS_REJECTED,
-                'rejection_reason' => $validated['reason'],
-                'validated_by' => $manager->getKey(),
-                'validated_at' => now(),
-            ]);
-            $lockedMachinery->history()->create([
-                'company_machinery_document_id' => $lockedDocument->getKey(),
-                'user_id' => $manager->getKey(),
-                'action' => 'document_rejected',
-                'from_status' => $fromStatus,
-                'to_status' => CompanyMachineryDocument::STATUS_REJECTED,
-                'reason' => $validated['reason'],
-                'metadata' => [
-                    'dossier_status_before_document_rejection' => $statusBeforeRejection,
-                ],
-            ]);
-            DocumentWorkflowStatus::synchronize($lockedMachinery);
-
-            $lockedMachinery->loadMissing('company.prestataire');
-            $lockedMachinery->company->prestataire->notify(new CompanyMachineryWorkflowNotification(
+            $rejectionService->rejectDocument(
                 $lockedMachinery,
-                CompanyMachineryWorkflowNotification::EVENT_DOCUMENT_REJECTED,
                 $lockedDocument,
                 $validated['reason'],
-            ));
+                $manager,
+            );
         });
 
         return to_route('gestionnaire.machinery.show', $machinery)

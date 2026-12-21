@@ -72,6 +72,11 @@
         <div class="rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-900">
             Les changements sont enregistrés dans le lot et historisés. Le fichier original et la validation documentaire restent inchangés. Les lignes en attente ou approuvées sont verrouillées.
         </div>
+        @if (! $canEditRows)
+            <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+                Cette version n’est plus la version courante ou le document a déjà été traité. Les lignes sont consultables mais ne peuvent plus être modifiées ni soumises.
+            </div>
+        @endif
 
         <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div class="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -117,7 +122,7 @@
                         </thead>
                         <tbody data-row-list class="divide-y divide-slate-100">
                             @forelse ($rows as $row)
-                                @php($isEditable = in_array($row->status, ['draft', 'returned'], true))
+                                @php($isEditable = $canEditRows && in_array($row->status, ['draft', 'returned'], true))
                                 <tr data-bulk-entry-row @if ($isEditable && old('rows.'.$row->id.'.delete')) hidden @endif>
                                     <td class="whitespace-nowrap px-3 py-3 align-top font-semibold text-slate-700">
                                         {{ $row->source_row_number ?: $row->getKey() }}
@@ -186,7 +191,8 @@
                                     <td colspan="{{ count($definitions) + 3 }}" class="px-4 py-10 text-center text-sm text-slate-500">Aucune ligne trouvée pour cette recherche.</td>
                                 </tr>
                             @endforelse
-                            @foreach (old('new_rows', []) as $index => $oldNewRow)
+                            @if ($canAddRows)
+                                @foreach (old('new_rows', []) as $index => $oldNewRow)
                                 <tr data-bulk-entry-row data-new-row>
                                     <td class="px-3 py-3 align-top text-sm text-slate-500">Nouvelle</td>
                                     @foreach ($definitions as $field => $definition)
@@ -198,7 +204,8 @@
                                     <td class="px-3 py-3 text-sm text-slate-500">Brouillon</td>
                                     <td class="px-3 py-3 text-right"><button type="button" data-remove-row class="text-sm font-semibold text-red-700 hover:text-red-900">Retirer</button></td>
                                 </tr>
-                            @endforeach
+                                @endforeach
+                            @endif
                         </tbody>
                         @if ($canAddRows)
                             <template data-row-template>

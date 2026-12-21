@@ -338,6 +338,344 @@ class CompanyBulkEntryDocumentWorkflowTest extends TestCase
         ]);
     }
 
+    #[DataProvider('supportedDocumentTypes')]
+    public function test_manager_can_approve_multiple_submitted_rows_for_each_excel_module(string $documentType): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, [
+            'entreprises.view',
+            'employees.view',
+            'employees.validate',
+            'employees.reject',
+            'machinery.view',
+            'machinery.approve',
+            'machinery.reject',
+            'toolings.view',
+            'toolings.approve',
+            'toolings.reject',
+        ]);
+        [$firstRow, $secondRow] = $this->sampleRows($documentType);
+        [$document, $version, $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            $documentType,
+            [$firstRow, $secondRow],
+        );
+        $rows = $batch->rows()->orderBy('id')->get();
+        $this->submitRows($provider, $company, $document, $version, $batch, [$firstRow, $secondRow]);
+
+        $reviewUrl = route('gestionnaire.companies.documents.excel.review.show', [$company, $document]);
+        $this->actingAs($manager)
+            ->get($reviewUrl)
+            ->assertOk()
+            ->assertSee('Tout sélectionner')
+            ->assertSee('data-select-all', false)
+            ->assertSee('data-row-select', false)
+            ->assertSee('selectAll.indeterminate', false);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.excel.review.rows.approve-selected', [
+                $company,
+                $document,
+            ]), [
+                'row_ids' => $rows->modelKeys(),
+            ])
+            ->assertRedirect($reviewUrl)
+            ->assertSessionHas('status', fn (string $status): bool => str_contains($status, '2 ligne(s) approuvée(s).'));
+
+        $this->assertSame(
+            [CompanyBulkEntryRow::STATUS_APPROVED, CompanyBulkEntryRow::STATUS_APPROVED],
+            $rows->fresh()->pluck('status')->all(),
+        );
+        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+        foreach ($rows as $row) {
+            $this->assertDatabaseHas('company_bulk_entry_row_histories', [
+                'row_id' => $row->getKey(),
+                'action' => 'approved',
+            ]);
+        }
+        $this->assertSame(
+            2,
+            match ($documentType) {
+                CompanyDocument::TYPE_LISTE_PERSONNEL => $company->employees()->count(),
+                CompanyDocument::TYPE_LISTE_MATERIEL => $company->machinery()->count(),
+                CompanyDocument::TYPE_LISTE_OUTILLAGE => $company->toolings()->count(),
+            },
+        );
+    }
+
+    public function test_grouped_return_requires_a_reason_and_ignores_already_approved_rows(): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, [
+            'entreprises.view',
+            'employees.view',
+            'employees.validate',
+            'employees.reject',
+        ]);
+        [$firstRow, $secondRow] = $this->sampleRows(CompanyDocument::TYPE_LISTE_PERSONNEL);
+        [$document, $version, $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            CompanyDocument::TYPE_LISTE_PERSONNEL,
+            [$firstRow, $secondRow],
+        );
+        $rows = $batch->rows()->orderBy('id')->get();
+        $this->submitRows($provider, $company, $document, $version, $batch, [$firstRow, $secondRow]);
+        $reviewUrl = route('gestionnaire.companies.documents.excel.review.show', [$company, $document]);
+        $this->actingAs($manager)->post(route('gestionnaire.companies.documents.excel.review.rows.approve', [
+            $company,
+            $document,
+            $batch,
+            $rows[0],
+        ]))->assertRedirect($reviewUrl);
+
+        $this->from($reviewUrl)
+            ->post(route('gestionnaire.companies.documents.excel.review.rows.return-selected', [
+                $company,
+                $document,
+            ]), [
+                'row_ids' => $rows->modelKeys(),
+            ])
+            ->assertSessionHasErrors('reason');
+
+        $this->assertSame(CompanyBulkEntryRow::STATUS_PENDING, $rows[1]->fresh()->status);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.excel.review.rows.return-selected', [
+                $company,
+                $document,
+            ]), [
+                'row_ids' => $rows->modelKeys(),
+                'reason' => 'Veuillez corriger les informations.',
+            ])
+            ->assertRedirect($reviewUrl)
+            ->assertSessionHas('status', fn (string $status): bool => str_contains($status, '1 ligne(s) retournée(s). 1 ligne(s) ignorée(s).'));
+
+        $this->assertSame(CompanyBulkEntryRow::STATUS_APPROVED, $rows[0]->fresh()->status);
+        $this->assertSame(CompanyBulkEntryRow::STATUS_RETURNED, $rows[1]->fresh()->status);
+        $this->assertSame('Veuillez corriger les informations.', $rows[1]->fresh()->return_reason);
+        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+    }
+
+    #[DataProvider('supportedDocumentTypes')]
+    public function test_global_excel_document_approval_approves_all_eligible_current_rows(string $documentType): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, [
+            'entreprises.view',
+            'entreprises.validate',
+            'employees.view',
+            'employees.validate',
+            'machinery.view',
+            'machinery.approve',
+            'toolings.view',
+            'toolings.approve',
+        ]);
+        [$firstRow, $secondRow] = $this->sampleRows($documentType);
+        [$document, $version, $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            $documentType,
+            [$firstRow, $secondRow],
+        );
+        $rows = $batch->rows()->orderBy('id')->get();
+        $this->submitRows($provider, $company, $document, $version, $batch, [$firstRow, $secondRow]);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertRedirect(route('gestionnaire.companies.show', $company))
+            ->assertSessionHas('status', fn (string $status): bool => str_contains($status, '2 ligne(s) de la version Excel courante approuvée(s).'));
+
+        $this->assertSame(CompanyDocument::STATUS_VALIDATED, $document->fresh()->status);
+        $this->assertSame(
+            [CompanyBulkEntryRow::STATUS_APPROVED, CompanyBulkEntryRow::STATUS_APPROVED],
+            $rows->fresh()->pluck('status')->all(),
+        );
+        $this->assertDatabaseHas('company_review_histories', [
+            'company_document_id' => $document->getKey(),
+            'action' => 'document_validated',
+        ]);
+    }
+
+    public function test_global_document_approval_is_blocked_until_excel_rows_are_submitted(): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, [
+            'entreprises.view',
+            'entreprises.validate',
+            'employees.view',
+            'employees.validate',
+        ]);
+        [$rowData] = $this->sampleRows(CompanyDocument::TYPE_LISTE_PERSONNEL);
+        [$document, , $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            CompanyDocument::TYPE_LISTE_PERSONNEL,
+            [$rowData],
+        );
+        $row = $batch->rows()->sole();
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertSessionHasErrors('excel_rows');
+
+        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+        $this->assertSame(CompanyBulkEntryRow::STATUS_DRAFT, $row->fresh()->status);
+        $this->assertSame(0, $company->employees()->count());
+    }
+
+    public function test_global_excel_approval_does_not_approve_rows_from_a_replaced_version(): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, [
+            'entreprises.view',
+            'entreprises.validate',
+            'employees.view',
+            'employees.validate',
+        ]);
+        [$oldData] = $this->sampleRows(CompanyDocument::TYPE_LISTE_PERSONNEL);
+        [$document, $oldVersion, $oldBatch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            CompanyDocument::TYPE_LISTE_PERSONNEL,
+            [$oldData],
+        );
+        $oldRow = $oldBatch->rows()->sole();
+        $this->submitRows($provider, $company, $document, $oldVersion, $oldBatch, [$oldData]);
+
+        [$currentVersion, $currentBatch] = $this->replaceSpreadsheet(
+            $provider,
+            $company,
+            $document,
+            CompanyDocument::TYPE_LISTE_PERSONNEL,
+            [$this->sampleRows(CompanyDocument::TYPE_LISTE_PERSONNEL)[1]],
+        );
+        $this->actingAs($provider)
+            ->put($this->managementUrl($company, $document, $oldVersion, $oldBatch), [
+                'action' => 'submit',
+                'rows' => [$oldRow->getKey() => ['id' => $oldRow->getKey()] + $oldData],
+            ])
+            ->assertStatus(409);
+
+        $currentRow = $currentBatch->rows()->sole();
+        $this->submitRows(
+            $provider,
+            $company,
+            $document,
+            $currentVersion,
+            $currentBatch,
+            [$this->sampleRows(CompanyDocument::TYPE_LISTE_PERSONNEL)[1]],
+        );
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertRedirect(route('gestionnaire.companies.show', $company));
+
+        $this->assertSame(CompanyBulkEntryRow::STATUS_PENDING, $oldRow->fresh()->status);
+        $this->assertSame(CompanyBulkEntryRow::STATUS_APPROVED, $currentRow->fresh()->status);
+        $this->assertSame(1, $company->employees()->count());
+        $this->assertSame('AB1002', $company->employees()->sole()->cin);
+    }
+
+    public function test_global_excel_approval_rolls_back_all_rows_when_a_later_row_is_a_duplicate(): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, [
+            'entreprises.view',
+            'entreprises.validate',
+            'machinery.view',
+            'machinery.approve',
+        ]);
+        [$firstRow, $secondRow] = $this->sampleRows(CompanyDocument::TYPE_LISTE_MATERIEL);
+        [$document, $version, $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            CompanyDocument::TYPE_LISTE_MATERIEL,
+            [$firstRow, $secondRow],
+        );
+        $rows = $batch->rows()->orderBy('id')->get();
+        $this->submitRows($provider, $company, $document, $version, $batch, [$firstRow, $secondRow]);
+        $company->machinery()->create([
+            'designation' => 'Engin déjà enregistré',
+            'category' => 'Transport',
+            'serial_number' => $secondRow['serial_number'],
+        ]);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertSessionHasErrors('data.serial_number');
+
+        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+        $this->assertSame(
+            [CompanyBulkEntryRow::STATUS_PENDING, CompanyBulkEntryRow::STATUS_PENDING],
+            $rows->fresh()->pluck('status')->all(),
+        );
+        $this->assertSame(1, $company->machinery()->count());
+        $this->assertDatabaseMissing('company_bulk_entry_row_histories', [
+            'row_id' => $rows[0]->getKey(),
+            'action' => 'approved',
+        ]);
+    }
+
+    public function test_global_excel_approval_requires_module_permission_and_an_active_company(): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, ['entreprises.view', 'entreprises.validate']);
+        [$rowData] = $this->sampleRows(CompanyDocument::TYPE_LISTE_PERSONNEL);
+        [$document, $version, $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            CompanyDocument::TYPE_LISTE_PERSONNEL,
+            [$rowData],
+        );
+        $row = $batch->rows()->sole();
+        $this->submitRows($provider, $company, $document, $version, $batch, [$rowData]);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.excel.review.rows.approve-selected', [
+                $company,
+                $document,
+            ]), [
+                'row_ids' => [$row->getKey()],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertForbidden();
+
+        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+        $this->assertSame(CompanyBulkEntryRow::STATUS_PENDING, $row->fresh()->status);
+
+        $manager->permissions()->attach(Permission::query()->where('name', 'employees.validate')->value('id'));
+        $company->update(['is_active' => false]);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.excel.review.rows.approve-selected', [
+                $company,
+                $document,
+            ]), [
+                'row_ids' => [$row->getKey()],
+            ])
+            ->assertStatus(409);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertStatus(409);
+
+        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+        $this->assertSame(CompanyBulkEntryRow::STATUS_PENDING, $row->fresh()->status);
+        $this->assertSame(0, $company->employees()->count());
+    }
+
     public function test_prestataire_cannot_access_another_companys_version_bound_excel_batch(): void
     {
         $owner = $this->makeUser('prestataire');
@@ -553,6 +891,70 @@ class CompanyBulkEntryDocumentWorkflowTest extends TestCase
         $response->assertRedirect($this->managementUrl($company, $document, $version, $batch));
 
         return [$document, $version, $batch, $originalContents];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rowsData
+     */
+    private function submitRows(
+        User $provider,
+        Company $company,
+        CompanyDocument $document,
+        CompanyDocumentVersion $version,
+        CompanyBulkEntryBatch $batch,
+        array $rowsData,
+    ): void {
+        $rows = $batch->rows()
+            ->whereIn('status', [CompanyBulkEntryRow::STATUS_DRAFT, CompanyBulkEntryRow::STATUS_RETURNED])
+            ->orderBy('id')
+            ->get();
+        $submittedRows = [];
+
+        foreach ($rows as $index => $row) {
+            $submittedRows[$row->getKey()] = ['id' => $row->getKey()] + $rowsData[$index];
+        }
+
+        $managementUrl = $this->managementUrl($company, $document, $version, $batch);
+        $this->actingAs($provider)
+            ->put($managementUrl, [
+                'action' => 'submit',
+                'rows' => $submittedRows,
+            ])
+            ->assertRedirect($managementUrl);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return array{CompanyDocumentVersion, CompanyBulkEntryBatch}
+     */
+    private function replaceSpreadsheet(
+        User $provider,
+        Company $company,
+        CompanyDocument $document,
+        string $documentType,
+        array $rows,
+    ): array {
+        $file = $this->excelFile($documentType, $rows);
+
+        try {
+            $this->actingAs($provider)
+                ->post(route('prestataire.companies.documents.store', [$company, $documentType]), [
+                    'document' => $file,
+                ])
+                ->assertRedirect();
+        } finally {
+            if (file_exists($file->getPathname())) {
+                unlink($file->getPathname());
+            }
+        }
+
+        $version = $document->fresh()->currentVersionData();
+        $this->assertInstanceOf(CompanyDocumentVersion::class, $version);
+        $batch = CompanyBulkEntryBatch::query()
+            ->where('source_document_version_id', $version->getKey())
+            ->sole();
+
+        return [$version, $batch];
     }
 
     /**
