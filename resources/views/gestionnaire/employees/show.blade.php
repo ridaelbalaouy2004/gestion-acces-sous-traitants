@@ -274,7 +274,7 @@
         </section>
 
         @include('shared.company-document-version-history', [
-            'documents' => $employee->documents,
+            'documents' => $employee->documents->reject(fn ($document) => $document->isHabilitation()),
             'resource' => $employee,
             'previewRoute' => 'gestionnaire.employees.documents.versions.preview',
             'downloadRoute' => 'gestionnaire.employees.documents.versions.download',
@@ -282,6 +282,83 @@
             'canEditDates' => auth()->user()->hasPermission('employees.edit'),
             'canDownload' => auth()->user()->hasPermission('employees.download'),
         ])
+
+        <section class="space-y-4" id="employee-habilitations">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">Habilitations</h3>
+                <p class="mt-1 text-sm text-slate-600">Chaque habilitation et son justificatif suivent leur propre statut de validation.</p>
+            </div>
+            @forelse ($habilitations as $habilitation)
+                <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                    <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div>
+                            <h4 class="text-base font-semibold text-slate-900">{{ $habilitation->displayLabel() }}</h4>
+                            @include('shared.company-employees.status', ['status' => $habilitation->status])
+                            @include('shared.expiration-alerts', ['alerts' => $expirationAlertsByDocument[$habilitation->getKey()] ?? []])
+                            @include('shared.document-rejection-reason', ['document' => $habilitation])
+                        </div>
+                        @if ($habilitation->file_path && auth()->user()->hasPermission('employees.download'))
+                            @include('shared.private-document-actions', [
+                                'previewUrl' => in_array($habilitation->mime_type, ['application/pdf', 'image/jpeg', 'image/png'], true)
+                                    ? route('gestionnaire.employees.documents.preview', [$employee, $habilitation])
+                                    : null,
+                                'downloadUrl' => route('gestionnaire.employees.documents.download', [$employee, $habilitation]),
+                                'downloadLabel' => 'Télécharger le justificatif',
+                                'fileName' => $habilitation->file_name,
+                            ])
+                        @elseif ($habilitation->file_path)
+                            <span class="block max-w-[200px] truncate text-sm text-slate-600 sm:max-w-xs" title="{{ $habilitation->file_name }}">{{ $habilitation->file_name }}</span>
+                        @endif
+                    </div>
+                    <dl class="mt-4 grid gap-4 sm:grid-cols-2">
+                        <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’émission</dt><dd class="mt-1 text-sm text-slate-800">{{ $habilitation->effectiveIssuedAt()?->format('d/m/Y') ?? 'Non renseignée' }}</dd></div>
+                        <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’expiration / validité</dt><dd class="mt-1 text-sm text-slate-800">{{ $habilitation->effectiveExpiresAt()?->format('d/m/Y') ?? 'Non renseignée' }}</dd></div>
+                    </dl>
+                    @if ($habilitation->versions->where('is_current', false)->isNotEmpty() && auth()->user()->hasPermission('employees.download'))
+                        <div class="mt-4 border-t border-slate-100 pt-4">
+                            <h5 class="text-sm font-semibold text-slate-800">Justificatifs précédents</h5>
+                            <ul class="mt-2 space-y-2">
+                                @foreach ($habilitation->versions->where('is_current', false) as $version)
+                                    <li class="flex flex-wrap items-center justify-between gap-2 text-sm">
+                                        <span class="block max-w-[200px] truncate text-slate-600 sm:max-w-xs" title="{{ $version->file_name }}">Version {{ $version->version }} · {{ $version->file_name }}</span>
+                                        <a href="{{ route('gestionnaire.employees.documents.versions.download', [$employee, $habilitation, $version]) }}" class="font-semibold text-blue-700 hover:text-blue-900">Télécharger</a>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @endif
+                    @if (
+                        $habilitation->status === 'pending'
+                        && $employee->company->status === 'validated'
+                        && $employee->company->is_active
+                    )
+                        <div class="mt-5 flex flex-col gap-4 border-t border-slate-100 pt-5">
+                            @if (auth()->user()->hasPermission('employees.validate'))
+                                <form method="POST" action="{{ route('gestionnaire.employees.documents.approve', [$employee, $habilitation]) }}">
+                                    @csrf
+                                    <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800">Valider cette habilitation</button>
+                                </form>
+                            @endif
+                            @if (auth()->user()->hasPermission('employees.reject'))
+                                <form method="POST" action="{{ route('gestionnaire.employees.documents.reject', [$employee, $habilitation]) }}" class="max-w-2xl">
+                                    @csrf
+                                    <label for="habilitation-reason-{{ $habilitation->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Motif du rejet <span class="text-red-600" aria-hidden="true">*</span></label>
+                                    <textarea id="habilitation-reason-{{ $habilitation->id }}" name="reason" rows="3" minlength="10" maxlength="2000" required class="form-control w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900">{{ old('reason') }}</textarea>
+                                    @error('reason')<p class="mt-1.5 text-sm text-red-700">{{ $message }}</p>@enderror
+                                    <button type="submit" class="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800">Rejeter cette habilitation</button>
+                                </form>
+                            @endif
+                        </div>
+                    @elseif ($habilitation->status === 'pending')
+                        <p class="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">L’entreprise doit être validée et active pour traiter cette habilitation.</p>
+                    @endif
+                </article>
+            @empty
+                <div class="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
+                    <p class="text-sm text-slate-600">Aucune habilitation enregistrée pour cet employé.</p>
+                </div>
+            @endforelse
+        </section>
 
         <section class="space-y-4">
             <div>

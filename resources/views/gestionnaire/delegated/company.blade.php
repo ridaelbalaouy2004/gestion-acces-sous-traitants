@@ -319,6 +319,57 @@
                                         'uploadRoute' => 'gestionnaire.delegated.employees.documents.store',
                                         'downloadRoute' => 'gestionnaire.employees.documents.download',
                                     ])
+                                    @if ($employee->habilitations->isNotEmpty())
+                                        <section class="space-y-3" aria-labelledby="delegated-employee-habilitations-{{ $employee->id }}">
+                                            <div>
+                                                <h4 id="delegated-employee-habilitations-{{ $employee->id }}" class="text-sm font-semibold text-slate-900">Habilitations</h4>
+                                                <p class="mt-1 text-xs text-slate-600">Chaque habilitation possède son propre justificatif et son statut.</p>
+                                            </div>
+                                            @foreach ($employee->habilitations as $habilitation)
+                                                <article class="rounded-xl border border-slate-200 bg-white p-4">
+                                                    <div class="flex flex-wrap items-start justify-between gap-3">
+                                                        <div>
+                                                            <h5 class="font-semibold text-slate-900">{{ $habilitation->displayLabel() }}</h5>
+                                                            @include('shared.company-employees.status', ['status' => $habilitation->status])
+                                                            @include('shared.expiration-alerts', ['alerts' => $employeeDocumentExpirationAlerts[$employee->getKey()][$habilitation->getKey()] ?? []])
+                                                            @include('shared.document-rejection-reason', ['document' => $habilitation])
+                                                        </div>
+                                                        @if ($habilitation->file_path && auth()->user()->hasPermission('employees.download'))
+                                                            <a href="{{ route('gestionnaire.employees.documents.download', [$employee, $habilitation]) }}" class="text-sm font-semibold text-blue-700 hover:text-blue-900">Télécharger le justificatif</a>
+                                                        @endif
+                                                    </div>
+                                                    <p class="mt-3 text-xs text-slate-600">
+                                                        Émission : {{ $habilitation->effectiveIssuedAt()?->format('d/m/Y') ?? 'Non renseignée' }}
+                                                        · Expiration : {{ $habilitation->effectiveExpiresAt()?->format('d/m/Y') ?? 'Non renseignée' }}
+                                                    </p>
+                                                    @if (
+                                                        $habilitation->status === 'pending'
+                                                        && $company->status === 'validated'
+                                                        && $company->is_active
+                                                    )
+                                                        <div class="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-4">
+                                                            @if (auth()->user()->hasPermission('employees.validate'))
+                                                                <form method="POST" action="{{ route('gestionnaire.delegated.employees.documents.approve', [$prestataire, $employee, $habilitation]) }}">
+                                                                    @csrf
+                                                                    <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Valider</button>
+                                                                </form>
+                                                            @endif
+                                                            @if (auth()->user()->hasPermission('employees.reject'))
+                                                                <form method="POST" action="{{ route('gestionnaire.delegated.employees.documents.reject', [$prestataire, $employee, $habilitation]) }}" class="flex min-w-0 flex-1 flex-wrap items-end gap-2">
+                                                                    @csrf
+                                                                    <div class="min-w-[220px] flex-1">
+                                                                        <label for="delegated-habilitation-reason-{{ $habilitation->id }}" class="mb-1 block text-xs font-semibold text-slate-700">Motif du rejet</label>
+                                                                        <textarea id="delegated-habilitation-reason-{{ $habilitation->id }}" name="reason" rows="2" minlength="10" maxlength="2000" required class="form-control w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900">{{ old('reason') }}</textarea>
+                                                                    </div>
+                                                                    <button type="submit" class="inline-flex min-h-10 items-center justify-center rounded-lg bg-red-700 px-3 py-2 text-sm font-semibold text-white hover:bg-red-800">Rejeter</button>
+                                                                </form>
+                                                            @endif
+                                                        </div>
+                                                    @endif
+                                                </article>
+                                            @endforeach
+                                        </section>
+                                    @endif
                                 </div>
                             </details>
                         @empty

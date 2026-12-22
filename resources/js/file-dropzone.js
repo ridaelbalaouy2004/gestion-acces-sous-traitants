@@ -111,7 +111,7 @@ function setZoneError(zone, message) {
     }
 
     error.textContent = message;
-    error.hidden = message === '';
+    error.hidden = false;
 
     if (message === '') {
         delete zone.dataset.invalid;
@@ -123,6 +123,7 @@ function setZoneError(zone, message) {
 function renderFileSelection(zone, files) {
     const list = zone.querySelector('[data-file-dropzone-files]');
     const selection = zone.querySelector('[data-file-dropzone-selection]');
+    const actions = zone.querySelector('[data-file-dropzone-actions]');
 
     if (!(list instanceof HTMLUListElement) || !(selection instanceof HTMLElement)) {
         return;
@@ -135,7 +136,7 @@ function renderFileSelection(zone, files) {
         const icon = zone.ownerDocument.createElement('span');
         const details = zone.ownerDocument.createElement('div');
         const fileName = zone.ownerDocument.createElement('span');
-        const fileSize = zone.ownerDocument.createElement('span');
+        const fileMetadata = zone.ownerDocument.createElement('span');
         const fileStatus = zone.ownerDocument.createElement('span');
 
         const iconPresentation = fileIconPresentation(file);
@@ -145,20 +146,36 @@ function renderFileSelection(zone, files) {
         icon.textContent = iconPresentation.label;
         icon.setAttribute('aria-hidden', 'true');
         details.className = 'flex min-w-0 flex-1 flex-col gap-0.5';
-        fileName.className = 'block min-w-0 flex-1 truncate overflow-hidden whitespace-nowrap text-sm font-semibold text-slate-800';
+        fileName.className = zone.dataset.actionsBelow === 'true'
+            ? 'block min-w-0 flex-1 break-all whitespace-normal text-sm font-semibold text-slate-800'
+            : 'block min-w-0 flex-1 truncate overflow-hidden whitespace-nowrap text-sm font-semibold text-slate-800';
         fileName.setAttribute('title', file.name);
         fileName.textContent = file.name;
-        fileSize.className = 'text-xs text-slate-600';
-        fileSize.textContent = formatFileSize(file.size);
+        fileMetadata.className = 'text-xs text-slate-600';
+        fileMetadata.textContent = `${formatFileExtension(file.name)} · ${formatFileSize(file.size)}`;
         fileStatus.className = 'text-xs font-semibold text-emerald-700';
         fileStatus.dataset.fileUploadReadyStatus = '';
         fileStatus.textContent = 'Prêt à envoyer';
-        details.append(fileName, fileSize, fileStatus);
+        details.append(fileName, fileMetadata, fileStatus);
         row.append(icon, details);
         list.append(row);
     }
 
     selection.hidden = files.length === 0;
+
+    if (actions instanceof HTMLElement) {
+        actions.hidden = files.length === 0;
+    }
+}
+
+function formatFileExtension(fileName) {
+    const extensionStart = fileName.lastIndexOf('.');
+
+    if (extensionStart < 0 || extensionStart === fileName.length - 1) {
+        return 'Extension non renseignée';
+    }
+
+    return fileName.slice(extensionStart).toUpperCase();
 }
 
 function fileIconPresentation(file) {
@@ -312,6 +329,7 @@ function showServerConfirmedUpload(root) {
 function setZoneUploadInProgress(zone, fileCount) {
     const progressState = zone.querySelector('[data-file-upload-progress-state]');
     const progressMessage = zone.querySelector('[data-file-upload-progress-message]');
+    const actions = zone.querySelector('[data-file-dropzone-actions]');
 
     if (progressState instanceof HTMLElement) {
         progressState.hidden = false;
@@ -321,6 +339,10 @@ function setZoneUploadInProgress(zone, fileCount) {
         progressMessage.textContent = fileCount > 1
             ? 'Envoi des fichiers en cours...'
             : 'Envoi du fichier en cours...';
+    }
+
+    if (actions instanceof HTMLElement) {
+        actions.hidden = true;
     }
 
     zone.querySelectorAll('[data-file-upload-ready-status]').forEach((status) => {
@@ -465,6 +487,19 @@ export function initializeFileDropzones(root = document) {
 
     root.addEventListener('click', (event) => {
         if (!(event.target instanceof Element)) {
+            return;
+        }
+
+        const replaceButton = event.target.closest('[data-file-dropzone-replace]');
+
+        if (replaceButton instanceof HTMLButtonElement) {
+            const zone = replaceButton.closest('[data-file-dropzone]');
+            const input = inputForZone(zone);
+
+            if (input instanceof HTMLInputElement) {
+                input.click();
+            }
+
             return;
         }
 

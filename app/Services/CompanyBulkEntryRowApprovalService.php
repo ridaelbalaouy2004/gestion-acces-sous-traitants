@@ -7,6 +7,7 @@ use App\Models\CompanyBulkEntryBatch;
 use App\Models\CompanyBulkEntryRow;
 use App\Models\CompanyBulkEntryRowHistory;
 use App\Models\CompanyDocument;
+use App\Models\CompanyDocumentVersion;
 use App\Models\CompanyEmployee;
 use App\Models\CompanyEmployeeDocument;
 use App\Models\CompanyMachinery;
@@ -14,6 +15,7 @@ use App\Models\CompanyMachineryDocument;
 use App\Models\CompanyTooling;
 use App\Models\CompanyToolingDocument;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use LogicException;
@@ -56,37 +58,20 @@ class CompanyBulkEntryRowApprovalService
                 ->lockForUpdate()
                 ->first();
 
-            $batchesQuery = CompanyBulkEntryBatch::query()
-                ->where('company_id', $lockedCompany->getKey())
-                ->where('module', $module);
-
-            if ($version === null) {
-                $batchesQuery
-                    ->where('source_document_id', $lockedDocument->getKey())
-                    ->whereNull('source_document_version_id')
-                    ->whereIn('source', [
-                        CompanyBulkEntryBatch::SOURCE_MANUAL,
-                        CompanyBulkEntryBatch::SOURCE_EXCEL,
-                    ]);
-            } else {
+            if ($version !== null) {
                 abort_unless(
                     $version->file_path === $lockedDocument->file_path,
                     409,
                     'La version Excel courante du document est incohérente.',
                 );
-                $batchesQuery->where(function ($query) use ($lockedDocument, $version): void {
-                    $query->where('source_document_version_id', $version->getKey())
-                        ->orWhere(function ($manualQuery) use ($lockedDocument, $version): void {
-                            $manualQuery
-                                ->whereNull('source_document_version_id')
-                                ->where('source', CompanyBulkEntryBatch::SOURCE_MANUAL)
-                                ->where('source_document_id', $lockedDocument->getKey())
-                                ->where('created_at', '>=', $version->uploaded_at ?? $version->created_at);
-                        });
-                });
             }
 
-            $batches = $batchesQuery
+            $batches = $this->currentDocumentBatchesQuery(
+                $lockedCompany,
+                $lockedDocument,
+                $module,
+                $version,
+            )
                 ->with(['rows' => fn ($query) => $query->orderBy('id')->lockForUpdate()])
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -133,6 +118,98 @@ class CompanyBulkEntryRowApprovalService
             }
 
             return $pendingRows->count();
+        });
+    }
+
+    public function currentDocumentRowsAreComplete(
+        Company $company,
+        CompanyDocument $document,
+    ): bool {
+        return DB::transaction(function () use ($company, $document): bool {
+            $lockedCompany = Company::query()
+                ->whereKey($company->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $lockedDocument = CompanyDocument::query()
+                ->whereKey($document->getKey())
+                ->where('company_id', $lockedCompany->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $module = $this->schema->moduleForDocumentType($lockedDocument->type);
+            $version = $lockedDocument->versions()
+                ->where('is_current', true)
+                ->orderByDesc('version')
+                ->lockForUpdate()
+                ->first();
+
+            if ($module === null || $version === null || $version->file_path !== $lockedDocument->file_path) {
+                return false;
+            }
+
+            $batches = $this->currentDocumentBatchesQuery(
+                $lockedCompany,
+                $lockedDocument,
+                $module,
+                $version,
+            )
+                ->with(['rows' => fn ($query) => $query->orderBy('id')->lockForUpdate()])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($batches->isEmpty()) {
+                return false;
+            }
+
+            $hasApprovedRows = false;
+
+            foreach ($batches->flatMap->rows as $row) {
+                if ($row->status === CompanyBulkEntryRow::STATUS_APPROVED) {
+                    $hasApprovedRows = true;
+                } elseif (! in_array($row->status, [
+                    CompanyBulkEntryRow::STATUS_DRAFT,
+                    CompanyBulkEntryRow::STATUS_REMOVED,
+                ], true)) {
+                    return false;
+                }
+            }
+
+            return $hasApprovedRows;
+        });
+    }
+
+    /**
+     * @return Builder<CompanyBulkEntryBatch>
+     */
+    private function currentDocumentBatchesQuery(
+        Company $company,
+        CompanyDocument $document,
+        string $module,
+        ?CompanyDocumentVersion $version,
+    ): Builder {
+        $batchesQuery = CompanyBulkEntryBatch::query()
+            ->where('company_id', $company->getKey())
+            ->where('module', $module);
+
+        if ($version === null) {
+            return $batchesQuery
+                ->where('source_document_id', $document->getKey())
+                ->whereNull('source_document_version_id')
+                ->whereIn('source', [
+                    CompanyBulkEntryBatch::SOURCE_MANUAL,
+                    CompanyBulkEntryBatch::SOURCE_EXCEL,
+                ]);
+        }
+
+        return $batchesQuery->where(function (Builder $query) use ($document, $version): void {
+            $query->where('source_document_version_id', $version->getKey())
+                ->orWhere(function (Builder $manualQuery) use ($document, $version): void {
+                    $manualQuery
+                        ->whereNull('source_document_version_id')
+                        ->where('source', CompanyBulkEntryBatch::SOURCE_MANUAL)
+                        ->where('source_document_id', $document->getKey())
+                        ->where('created_at', '>=', $version->uploaded_at ?? $version->created_at);
+                });
         });
     }
 

@@ -57,9 +57,7 @@ class CompanyEmployeeWorkflowNotification extends Notification
             'prestataire_name' => $this->employee->company?->prestataire?->name,
             'document_id' => $this->document?->getKey(),
             'document_type' => $this->document?->type,
-            'document_label' => $this->document === null
-                ? null
-                : CompanyEmployeeDocument::labelForType($this->document->type),
+            'document_label' => $this->document?->displayLabel(),
             'document_status' => $this->document?->status,
             'comment' => $this->reason,
         ];

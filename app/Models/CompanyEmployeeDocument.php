@@ -59,6 +59,8 @@ class CompanyEmployeeDocument extends Model
 
     public const TYPE_HABILITATIONS = 'habilitations';
 
+    public const TYPE_HABILITATION_PREFIX = 'hab_';
+
     protected function casts(): array
     {
         return [
@@ -106,7 +108,6 @@ class CompanyEmployeeDocument extends Model
         return [
             self::TYPE_PERMIT,
             self::TYPE_NOMINATIVE_AT,
-            self::TYPE_HABILITATIONS,
         ];
     }
 
@@ -132,8 +133,23 @@ class CompanyEmployeeDocument extends Model
 
     public function displayLabel(): string
     {
+        if ($this->isHabilitation() && filled($this->label)) {
+            return $this->label;
+        }
+
         return in_array($this->type, self::allTypes(), true)
             ? self::labelForType($this->type)
             : ($this->label ?: self::labelForType($this->type));
+    }
+
+    public function isHabilitation(): bool
+    {
+        return self::isHabilitationType($this->type);
+    }
+
+    public static function isHabilitationType(string $type): bool
+    {
+        return $type === self::TYPE_HABILITATIONS
+            || str_starts_with($type, self::TYPE_HABILITATION_PREFIX);
     }
 }

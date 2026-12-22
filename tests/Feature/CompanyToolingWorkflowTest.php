@@ -52,9 +52,13 @@ class CompanyToolingWorkflowTest extends TestCase
         $this->assertSame(CompanyTooling::STATUS_DRAFT, $tooling->fresh()->status);
         $this->get(route('prestataire.toolings.show', $tooling))
             ->assertOk()
+            ->assertSee('data-file-dropzone', false)
+            ->assertSee('data-actions-below="false"', false)
             ->assertSee('Certificat de contrôle')
             ->assertSee('Certificat de conformité')
-            ->assertSee('disabled', false);
+            ->assertSee('disabled', false)
+            ->assertSee('<details class="group">', false)
+            ->assertSee('Historique des modifications et décisions');
         $this->actingAs($manager)
             ->get(route('gestionnaire.toolings.index'))
             ->assertOk()
@@ -648,7 +652,9 @@ class CompanyToolingWorkflowTest extends TestCase
             ->assertDontSee('Clé privée');
         $this->get(route('gestionnaire.toolings.show', $tooling))
             ->assertOk()
-            ->assertSee('Informations de l’outillage');
+            ->assertSee('Informations de l’outillage')
+            ->assertSee('<details class="group">', false)
+            ->assertSee('Historique des modifications et décisions');
         $this->get(route('gestionnaire.toolings.show', $foreignTooling))->assertNotFound();
         $this->get(route('gestionnaire.toolings.index', [
             'prestataire_id' => $provider->getKey(),

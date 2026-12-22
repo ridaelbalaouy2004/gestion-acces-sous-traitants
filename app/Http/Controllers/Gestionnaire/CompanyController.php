@@ -10,6 +10,7 @@ use App\Models\CompanyDocument;
 use App\Models\CompanyDocumentVersion;
 use App\Models\User;
 use App\Services\CompanyBulkEntryRowApprovalService;
+use App\Services\CompanyDocumentApprovalService;
 use App\Services\CompanyListImportService;
 use App\Services\DocumentApprovalAuthorization;
 use App\Services\DocumentExpirationAlertService;
@@ -336,79 +337,24 @@ class CompanyController extends Controller
         Request $request,
         Company $company,
         CompanyDocument $document,
-        DocumentApprovalAuthorization $approvalAuthorization,
-        CompanyListImportService $importService,
-        CompanyBulkEntryRowApprovalService $bulkEntryApprovalService,
+        CompanyDocumentApprovalService $documentApprovalService,
         ?int $delegatedPrestataireId = null,
     ): RedirectResponse {
         [$company, $document] = $this->accessibleDocument($request, $company, $document);
         $manager = $this->currentManager($request);
         abort_unless($manager->hasPermission('entreprises.validate'), 403);
 
-        $importSummary = DB::transaction(function () use (
+        $result = $documentApprovalService->approvePendingDocument(
             $company,
             $document,
             $manager,
-            $approvalAuthorization,
-            $importService,
-            $bulkEntryApprovalService,
             $delegatedPrestataireId,
-        ): array {
-            $lockedCompany = Company::query()->whereKey($company->getKey())->lockForUpdate()->firstOrFail();
-            if ($delegatedPrestataireId !== null) {
-                abort_unless(
-                    $manager->isPrimaryManager()
-                        && (int) $lockedCompany->prestataire_id === $delegatedPrestataireId,
-                    404,
-                );
-            }
-            $lockedDocument = CompanyDocument::query()
-                ->whereKey($document->getKey())
-                ->where('company_id', $lockedCompany->getKey())
-                ->lockForUpdate()
-                ->firstOrFail();
-            abort_unless($lockedDocument->status === CompanyDocument::STATUS_PENDING, 409);
-            $approvalAuthorization->assertCanApprove($manager, $lockedDocument->versions());
-
-            if ($importService->supportsDocument($lockedDocument)) {
-                abort_unless($lockedCompany->is_active, 409, 'Les opérations sont suspendues pour cette entreprise désactivée.');
-            }
-
-            $approvedBulkRows = $bulkEntryApprovalService->approveCurrentDocumentRows(
-                $lockedCompany,
-                $lockedDocument,
-                $manager,
-            );
-            $importSummary = $approvedBulkRows === null
-                ? $importService->importPrepared($lockedCompany, $lockedDocument, $manager)
-                : null;
-            $fromStatus = $lockedDocument->status;
-            $lockedDocument->update([
-                'status' => CompanyDocument::STATUS_VALIDATED,
-                'rejection_reason' => null,
-                'validated_by' => $manager->getKey(),
-                'validated_at' => now(),
-            ]);
-            $lockedCompany->reviewHistory()->create([
-                'company_document_id' => $lockedDocument->getKey(),
-                'user_id' => $manager->getKey(),
-                'action' => 'document_validated',
-                'from_status' => $fromStatus,
-                'to_status' => CompanyDocument::STATUS_VALIDATED,
-                'reason' => 'Validation indépendante du document '.$lockedDocument->label.'.',
-            ]);
-            DocumentWorkflowStatus::synchronize($lockedCompany);
-
-            return [
-                'import_summary' => $importSummary,
-                'approved_bulk_rows' => $approvedBulkRows,
-            ];
-        });
+        );
 
         return $this->companyDocumentActionRedirect(
             $company,
             $delegatedPrestataireId,
-            $this->documentApprovalStatus($importSummary['import_summary'], $importSummary['approved_bulk_rows']),
+            $this->documentApprovalStatus($result['import_summary'], $result['approved_bulk_rows']),
         );
     }
 
@@ -417,9 +363,7 @@ class CompanyController extends Controller
         User $prestataire,
         Company $company,
         CompanyDocument $document,
-        DocumentApprovalAuthorization $approvalAuthorization,
-        CompanyListImportService $importService,
-        CompanyBulkEntryRowApprovalService $bulkEntryApprovalService,
+        CompanyDocumentApprovalService $documentApprovalService,
     ): RedirectResponse {
         [$prestataire, $company] = $this->accessibleDelegatedCompanyContext($request, $prestataire, $company);
 
@@ -427,9 +371,7 @@ class CompanyController extends Controller
             $request,
             $company,
             $document,
-            $approvalAuthorization,
-            $importService,
-            $bulkEntryApprovalService,
+            $documentApprovalService,
             (int) $prestataire->getKey(),
         );
     }

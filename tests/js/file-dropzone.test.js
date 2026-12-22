@@ -74,6 +74,10 @@ class FakeElement {
             return this.isRemoveButton ? this : null;
         }
 
+        if (selector === '[data-file-dropzone-replace]') {
+            return this.isReplaceButton ? this : null;
+        }
+
         return null;
     }
 
@@ -105,6 +109,7 @@ class FakeInput extends FakeElement {
         this.multiple = false;
         this.files = [];
         this.events = [];
+        this.clickCount = 0;
         this._value = '';
     }
 
@@ -137,6 +142,10 @@ class FakeInput extends FakeElement {
         this.root.listeners.change({ target: this, type: event.type });
 
         return true;
+    }
+
+    click() {
+        this.clickCount += 1;
     }
 
     focus() {}
@@ -314,13 +323,16 @@ test('drop events populate the real upload input and the remove action clears it
         const zone = new FakeElement(ownerDocument);
         zone.isDropzone = true;
         zone.dataset.maxBytes = String(1024 * 1024);
+        zone.dataset.actionsBelow = 'true';
         const list = new FakeList(ownerDocument);
         const selection = new FakeElement(ownerDocument);
+        const actions = new FakeElement(ownerDocument);
         const error = new FakeElement(ownerDocument);
         error.hidden = true;
         zone.querySelector = (selector) => ({
             '[data-file-dropzone-files]': list,
             '[data-file-dropzone-selection]': selection,
+            '[data-file-dropzone-actions]': actions,
             '[data-file-dropzone-error]': error,
             '[data-file-upload-progress-state]': progressState,
             '[data-file-upload-progress-message]': progressMessage,
@@ -355,9 +367,10 @@ test('drop events populate the real upload input and the remove action clears it
         assert.deepEqual(input.files, [firstFile]);
         assert.equal(zone.dataset.dragActive, undefined);
         assert.equal(selection.hidden, false);
+        assert.equal(actions.hidden, false);
         assert.equal(list.children[0].children[0].textContent, 'PDF');
         assert.equal(list.children[0].children[1].children[0].textContent, 'first.pdf');
-        assert.equal(list.children[0].children[1].children[1].textContent, '100 octets');
+        assert.equal(list.children[0].children[1].children[1].textContent, '.PDF · 100 octets');
         assert.equal(list.children[0].children[1].children[2].textContent, 'Prêt à envoyer');
 
         const selectedNames = [
@@ -376,15 +389,24 @@ test('drop events populate the real upload input and the remove action clears it
         assert.equal(list.children.length, selectedNames.length);
         selectedNames.forEach((file, index) => {
             const fileName = list.children[index].children[1].children[0];
+            const fileMetadata = list.children[index].children[1].children[1];
 
             assert.equal(fileName.textContent, file.name);
             assert.equal(fileName.attributes.get('title'), file.name);
-            for (const className of ['min-w-0', 'flex-1', 'truncate', 'overflow-hidden', 'whitespace-nowrap']) {
+            assert.match(fileMetadata.textContent, new RegExp(`\\.${file.name.split('.').pop().toUpperCase()} ·`));
+            for (const className of ['min-w-0', 'flex-1', 'break-all', 'whitespace-normal']) {
                 assert.ok(fileName.className.split(' ').includes(className));
             }
         });
         assert.equal(list.children[0].children[0].textContent, 'IMG');
         assert.deepEqual(input.events, ['change', 'change']);
+
+        const replaceButton = new FakeButton(ownerDocument);
+        replaceButton.isReplaceButton = true;
+        replaceButton.dropzone = zone;
+        root.listeners.click({ target: replaceButton });
+        assert.equal(input.clickCount, 1);
+        assert.deepEqual(input.files, selectedNames);
 
         root.listeners.drop({
             target: input,
@@ -461,6 +483,10 @@ test('drop events populate the real upload input and the remove action clears it
         root.listeners.click({ target: removeButton });
         assert.deepEqual(input.files, []);
         assert.equal(selection.hidden, true);
+        assert.equal(actions.hidden, true);
+        assert.equal(error.hidden, false);
+        assert.equal(error.textContent, '');
+        assert.equal(zone.dataset.invalid, undefined);
         assert.deepEqual(input.events, ['change', 'change', 'change']);
     });
 });

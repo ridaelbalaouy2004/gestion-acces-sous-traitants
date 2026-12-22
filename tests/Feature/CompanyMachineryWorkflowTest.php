@@ -95,7 +95,11 @@ class CompanyMachineryWorkflowTest extends TestCase
             ->assertDontSee('Grue mobile');
         $this->get(route('prestataire.machinery.show', $firstMachine))
             ->assertOk()
-            ->assertSee('Nadia Amrani');
+            ->assertSee('data-file-dropzone', false)
+            ->assertSee('data-actions-below="false"', false)
+            ->assertSee('Nadia Amrani')
+            ->assertSee('<details class="group">', false)
+            ->assertSee('Historique des modifications et décisions');
         $this->get(route('prestataire.machinery.show', $secondMachine))
             ->assertOk()
             ->assertSee('Aucun chauffeur assigné');
@@ -664,7 +668,9 @@ class CompanyMachineryWorkflowTest extends TestCase
             ->assertDontSee('Bulldozer privé');
         $this->get(route('gestionnaire.machinery.show', $machinery))
             ->assertOk()
-            ->assertSee('Informations de l’engin');
+            ->assertSee('Informations de l’engin')
+            ->assertSee('<details class="group">', false)
+            ->assertSee('Historique des modifications et décisions');
         $this->put(route('gestionnaire.machinery.update', $machinery), [
             'designation' => 'Compresseur complété',
             'category' => 'Air comprimé',

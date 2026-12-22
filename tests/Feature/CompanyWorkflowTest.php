@@ -596,9 +596,9 @@ class CompanyWorkflowTest extends TestCase
             $existingEmployeeDocument->file_path,
         );
         $this->assertSame(9, $company->documents()->count());
-        $this->assertSame(8, $employee->documents()->count());
+        $this->assertSame(count(CompanyEmployeeDocument::allTypes()), $employee->documents()->count());
         $this->assertSame(1, $company->documents()->where('type', CompanyDocument::TYPE_PREVENTION_PLAN)->count());
-        $this->assertSame(1, $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_HABILITATIONS)->count());
+        $this->assertSame(0, $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_HABILITATIONS)->count());
         $this->assertDatabaseHas('company_documents', [
             'company_id' => $company->getKey(),
             'type' => CompanyDocument::TYPE_PREVENTION_PLAN,

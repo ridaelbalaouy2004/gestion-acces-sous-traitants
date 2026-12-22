@@ -11,6 +11,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\CompanyBulkEntryEmployeeSpreadsheetService;
+use App\Services\CompanyBulkEntryRowWorkflowService;
 use App\Services\CompanyBulkEntrySchema;
 use Database\Seeders\PermissionSeeder;
 use Database\Seeders\RoleSeeder;
@@ -231,6 +232,39 @@ class CompanyBulkEntryDocumentWorkflowTest extends TestCase
         $this->assertSame($originalContents, Storage::disk('documents_private')->get($version->file_path));
     }
 
+    public function test_provider_row_submission_returns_to_the_same_filtered_excel_page(): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        [$firstRow, $secondRow] = $this->sampleRows(CompanyDocument::TYPE_LISTE_PERSONNEL);
+        [$document, $version, $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            CompanyDocument::TYPE_LISTE_PERSONNEL,
+            [$firstRow, $secondRow],
+        );
+        $rows = $batch->rows()->orderBy('id')->get();
+        $searchTerm = $secondRow['cin'];
+        $pageUrl = $this->managementUrl($company, $document, $version, $batch);
+
+        $this->actingAs($provider)
+            ->put($pageUrl, [
+                'action' => 'submit',
+                'page' => 2,
+                'q' => $searchTerm,
+                'rows' => [
+                    $rows[0]->getKey() => ['id' => $rows[0]->getKey()] + $firstRow,
+                    $rows[1]->getKey() => ['id' => $rows[1]->getKey()] + $secondRow,
+                ],
+            ])
+            ->assertRedirect($pageUrl.'?page=2&q='.$searchTerm);
+
+        $this->assertSame(
+            [CompanyBulkEntryRow::STATUS_PENDING, CompanyBulkEntryRow::STATUS_PENDING],
+            $rows->fresh()->pluck('status')->all(),
+        );
+    }
+
     #[DataProvider('supportedDocumentTypes')]
     public function test_manager_can_return_and_approve_submitted_rows_without_validating_the_document(
         string $documentType,
@@ -345,6 +379,7 @@ class CompanyBulkEntryDocumentWorkflowTest extends TestCase
         $company = $this->makeCompany($provider);
         $manager = $this->makeManager($provider, [
             'entreprises.view',
+            'entreprises.validate',
             'employees.view',
             'employees.validate',
             'employees.reject',
@@ -382,13 +417,14 @@ class CompanyBulkEntryDocumentWorkflowTest extends TestCase
                 'row_ids' => $rows->modelKeys(),
             ])
             ->assertRedirect($reviewUrl)
-            ->assertSessionHas('status', fn (string $status): bool => str_contains($status, '2 ligne(s) approuvée(s).'));
+            ->assertSessionHas('status', fn (string $status): bool => str_contains($status, '2 ligne(s) approuvée(s).')
+                && str_contains($status, 'Le document Excel a également été validé.'));
 
         $this->assertSame(
             [CompanyBulkEntryRow::STATUS_APPROVED, CompanyBulkEntryRow::STATUS_APPROVED],
             $rows->fresh()->pluck('status')->all(),
         );
-        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+        $this->assertSame(CompanyDocument::STATUS_VALIDATED, $document->fresh()->status);
         foreach ($rows as $row) {
             $this->assertDatabaseHas('company_bulk_entry_row_histories', [
                 'row_id' => $row->getKey(),
@@ -403,6 +439,75 @@ class CompanyBulkEntryDocumentWorkflowTest extends TestCase
                 CompanyDocument::TYPE_LISTE_OUTILLAGE => $company->toolings()->count(),
             },
         );
+    }
+
+    #[DataProvider('supportedDocumentTypes')]
+    public function test_approving_the_last_current_excel_row_automatically_validates_its_document(
+        string $documentType,
+    ): void {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, [
+            'entreprises.view',
+            'entreprises.validate',
+            'employees.view',
+            'employees.validate',
+            'machinery.view',
+            'machinery.approve',
+            'toolings.view',
+            'toolings.approve',
+        ]);
+        [$firstRow, $secondRow] = $this->sampleRows($documentType);
+        [$document, $version, $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            $documentType,
+            [$firstRow, $secondRow],
+        );
+        $rows = $batch->rows()->orderBy('id')->get();
+        $this->submitRows($provider, $company, $document, $version, $batch, [$firstRow, $secondRow]);
+        $reviewUrl = route('gestionnaire.companies.documents.excel.review.show', [$company, $document]);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.excel.review.rows.approve-selected', [
+                $company,
+                $document,
+            ]), [
+                'row_ids' => [$rows[0]->getKey()],
+            ])
+            ->assertRedirect($reviewUrl);
+
+        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+        $this->assertSame(CompanyBulkEntryRow::STATUS_APPROVED, $rows[0]->fresh()->status);
+        $this->assertSame(CompanyBulkEntryRow::STATUS_PENDING, $rows[1]->fresh()->status);
+
+        $this->post(route('gestionnaire.companies.documents.excel.review.rows.approve-selected', [
+            $company,
+            $document,
+        ]), [
+            'row_ids' => [$rows[1]->getKey()],
+            'page' => 2,
+        ])
+            ->assertRedirect($reviewUrl.'?page=2')
+            ->assertSessionHas('status', fn (string $status): bool => str_contains($status, 'Le document Excel a également été validé.'));
+
+        $this->assertSame(CompanyDocument::STATUS_VALIDATED, $document->fresh()->status);
+        $this->assertSame($manager->getKey(), $document->fresh()->validated_by);
+        $this->assertSame(
+            [CompanyBulkEntryRow::STATUS_APPROVED, CompanyBulkEntryRow::STATUS_APPROVED],
+            $rows->fresh()->pluck('status')->all(),
+        );
+        $this->assertDatabaseHas('company_review_histories', [
+            'company_id' => $company->getKey(),
+            'company_document_id' => $document->getKey(),
+            'user_id' => $manager->getKey(),
+            'action' => 'document_validated',
+            'to_status' => CompanyDocument::STATUS_VALIDATED,
+        ]);
+        $this->assertSame(1, $company->reviewHistory()
+            ->where('company_document_id', $document->getKey())
+            ->where('action', 'document_validated')
+            ->count());
     }
 
     public function test_grouped_return_requires_a_reason_and_ignores_already_approved_rows(): void
@@ -498,6 +603,137 @@ class CompanyBulkEntryDocumentWorkflowTest extends TestCase
         $this->assertDatabaseHas('company_review_histories', [
             'company_document_id' => $document->getKey(),
             'action' => 'document_validated',
+        ]);
+
+        foreach ($rows as $row) {
+            $approvedRow = $row->fresh();
+            $this->assertSame($manager->getKey(), $approvedRow->reviewed_by);
+            $this->assertNotNull($approvedRow->approved_at);
+            $this->assertSame(1, $approvedRow->history()->where('action', 'approved')->count());
+            $this->assertDatabaseHas('company_bulk_entry_row_histories', [
+                'row_id' => $row->getKey(),
+                'user_id' => $manager->getKey(),
+                'action' => 'approved',
+                'from_status' => CompanyBulkEntryRow::STATUS_PENDING,
+                'to_status' => CompanyBulkEntryRow::STATUS_APPROVED,
+            ]);
+        }
+
+        $this->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertStatus(409);
+
+        $this->assertSame(2, $rows->fresh()->filter(
+            fn (CompanyBulkEntryRow $row): bool => $row->history()->where('action', 'approved')->count() === 1,
+        )->count());
+        $this->assertSame(2, match ($documentType) {
+            CompanyDocument::TYPE_LISTE_PERSONNEL => $company->employees()->count(),
+            CompanyDocument::TYPE_LISTE_MATERIEL => $company->machinery()->count(),
+            CompanyDocument::TYPE_LISTE_OUTILLAGE => $company->toolings()->count(),
+        });
+    }
+
+    #[DataProvider('supportedDocumentTypes')]
+    public function test_global_excel_document_approval_leaves_unsubmitted_current_rows_in_draft(string $documentType): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, [
+            'entreprises.view',
+            'entreprises.validate',
+            'employees.view',
+            'employees.validate',
+            'machinery.view',
+            'machinery.approve',
+            'toolings.view',
+            'toolings.approve',
+        ]);
+        [$firstRow, $secondRow] = $this->sampleRows($documentType);
+        [$document, , $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            $documentType,
+            [$firstRow, $secondRow],
+        );
+        $rows = $batch->rows()->orderBy('id')->get();
+        app(CompanyBulkEntryRowWorkflowService::class)->submitRow($rows[0], $provider);
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertRedirect(route('gestionnaire.companies.show', $company));
+
+        $this->assertSame(CompanyDocument::STATUS_VALIDATED, $document->fresh()->status);
+        $this->assertSame(
+            [CompanyBulkEntryRow::STATUS_APPROVED, CompanyBulkEntryRow::STATUS_DRAFT],
+            $rows->fresh()->pluck('status')->all(),
+        );
+        $this->assertDatabaseMissing('company_bulk_entry_row_histories', [
+            'row_id' => $rows[1]->getKey(),
+            'action' => 'approved',
+        ]);
+        $this->assertSame(1, match ($documentType) {
+            CompanyDocument::TYPE_LISTE_PERSONNEL => $company->employees()->count(),
+            CompanyDocument::TYPE_LISTE_MATERIEL => $company->machinery()->count(),
+            CompanyDocument::TYPE_LISTE_OUTILLAGE => $company->toolings()->count(),
+        });
+    }
+
+    #[DataProvider('supportedDocumentTypes')]
+    public function test_global_excel_document_approval_remains_blocked_by_returned_current_rows(string $documentType): void
+    {
+        $provider = $this->makeUser('prestataire');
+        $company = $this->makeCompany($provider);
+        $manager = $this->makeManager($provider, [
+            'entreprises.view',
+            'entreprises.validate',
+            'employees.view',
+            'employees.validate',
+            'employees.reject',
+            'machinery.view',
+            'machinery.approve',
+            'machinery.reject',
+            'toolings.view',
+            'toolings.approve',
+            'toolings.reject',
+        ]);
+        [$firstRow, $secondRow] = $this->sampleRows($documentType);
+        [$document, $version, $batch] = $this->uploadSpreadsheet(
+            $provider,
+            $company,
+            $documentType,
+            [$firstRow, $secondRow],
+        );
+        $rows = $batch->rows()->orderBy('id')->get();
+        $this->submitRows($provider, $company, $document, $version, $batch, [$firstRow, $secondRow]);
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.companies.documents.excel.review.rows.return', [
+                $company,
+                $document,
+                $batch,
+                $rows[1],
+            ]), [
+                'reason' => 'Veuillez corriger cette ligne.',
+            ])
+            ->assertRedirect(route('gestionnaire.companies.documents.excel.review.show', [
+                $company,
+                $document,
+            ]));
+
+        $this->post(route('gestionnaire.companies.documents.approve', [$company, $document]))
+            ->assertSessionHasErrors('excel_rows');
+
+        $this->assertSame(CompanyDocument::STATUS_PENDING, $document->fresh()->status);
+        $this->assertSame(
+            [CompanyBulkEntryRow::STATUS_PENDING, CompanyBulkEntryRow::STATUS_RETURNED],
+            $rows->fresh()->pluck('status')->all(),
+        );
+        $this->assertSame(0, match ($documentType) {
+            CompanyDocument::TYPE_LISTE_PERSONNEL => $company->employees()->count(),
+            CompanyDocument::TYPE_LISTE_MATERIEL => $company->machinery()->count(),
+            CompanyDocument::TYPE_LISTE_OUTILLAGE => $company->toolings()->count(),
+        });
+        $this->assertDatabaseMissing('company_bulk_entry_row_histories', [
+            'row_id' => $rows[0]->getKey(),
+            'action' => 'approved',
         ]);
     }
 

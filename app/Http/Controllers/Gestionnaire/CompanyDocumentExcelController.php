@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Services\CompanyBulkEntryRowApprovalService;
 use App\Services\CompanyBulkEntryRowWorkflowService;
 use App\Services\CompanyBulkEntrySchema;
+use App\Services\CompanyDocumentApprovalService;
 use App\Services\CompanyListImportService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -181,6 +182,7 @@ class CompanyDocumentExcelController extends Controller
         int $rowId,
         CompanyBulkEntrySchema $schema,
         CompanyBulkEntryRowApprovalService $approvalService,
+        CompanyDocumentApprovalService $documentApprovalService,
     ): RedirectResponse {
         [$company, $document] = $this->accessibleDocument($request, $company, $document);
         $manager = $this->currentManager($request);
@@ -190,10 +192,18 @@ class CompanyDocumentExcelController extends Controller
         $batch = $this->documentBatch($company, $document, $module, $batchId);
         $this->assertCurrentBatch($batch, $document);
         $row = $batch->rows()->whereKey($rowId)->firstOrFail();
-        $approvalService->approve($row, $manager);
 
-        return $this->showRedirect($request, $company, $document)
-            ->with('status', 'La ligne a été approuvée indépendamment du document.');
+        return $this->processSelectedRows(
+            $request,
+            $company,
+            $document,
+            $schema,
+            $manager,
+            [$row->getKey()],
+            'approve',
+            fn (CompanyBulkEntryRow $selectedRow, User $reviewer) => $approvalService->approve($selectedRow, $reviewer),
+            $documentApprovalService,
+        );
     }
 
     public function returnBulkRow(
@@ -228,6 +238,7 @@ class CompanyDocumentExcelController extends Controller
         CompanyDocument $document,
         CompanyBulkEntrySchema $schema,
         CompanyBulkEntryRowApprovalService $approvalService,
+        CompanyDocumentApprovalService $documentApprovalService,
     ): RedirectResponse {
         $validated = $request->validate([
             'row_ids' => ['required', 'array', 'min:1', 'max:100'],
@@ -244,6 +255,7 @@ class CompanyDocumentExcelController extends Controller
             $validated['row_ids'],
             'approve',
             fn (CompanyBulkEntryRow $row, User $reviewer) => $approvalService->approve($row, $reviewer),
+            $documentApprovalService,
         );
     }
 
@@ -253,6 +265,7 @@ class CompanyDocumentExcelController extends Controller
         CompanyDocument $document,
         CompanyBulkEntrySchema $schema,
         CompanyBulkEntryRowWorkflowService $rowWorkflow,
+        CompanyDocumentApprovalService $documentApprovalService,
     ): RedirectResponse {
         $validated = $request->validate([
             'row_ids' => ['required', 'array', 'min:1', 'max:100'],
@@ -274,6 +287,7 @@ class CompanyDocumentExcelController extends Controller
                 $reviewer,
                 $validated['reason'],
             ),
+            $documentApprovalService,
         );
     }
 
@@ -499,6 +513,7 @@ class CompanyDocumentExcelController extends Controller
         array $rowIds,
         string $ability,
         callable $process,
+        CompanyDocumentApprovalService $documentApprovalService,
     ): RedirectResponse {
         [$company, $document] = $this->accessibleDocument($request, $company, $document);
         $module = $this->module($document, $schema);
@@ -509,8 +524,10 @@ class CompanyDocumentExcelController extends Controller
             $document,
             $module,
             $manager,
+            $ability,
             $rowIds,
             $process,
+            $documentApprovalService,
         ): array {
             $lockedCompany = Company::query()
                 ->whereKey($company->getKey())
@@ -563,16 +580,28 @@ class CompanyDocumentExcelController extends Controller
                     $ignored++;
                 }
             }
+            $documentValidated = $ability === 'approve'
+                && $processed > 0
+                && $documentApprovalService->approveWhenCurrentExcelRowsAreComplete(
+                    $lockedCompany,
+                    $lockedDocument,
+                    $manager,
+                );
 
             return [
                 'processed' => $processed,
                 'ignored' => $ignored,
                 'errors' => $errors,
+                'document_validated' => $documentValidated,
             ];
         });
 
         $actionLabel = $ability === 'approve' ? 'approuvée(s)' : 'retournée(s)';
         $status = $result['processed'].' ligne(s) '.$actionLabel.'. '.$result['ignored'].' ligne(s) ignorée(s).';
+
+        if ($result['document_validated']) {
+            $status .= ' Le document Excel a également été validé.';
+        }
 
         if ($result['errors'] !== []) {
             $status .= ' '.implode(' ', array_unique($result['errors']));

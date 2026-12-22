@@ -197,6 +197,9 @@ class CompanyEmployeeController extends Controller
                 ]),
             'requiredDocumentTypes' => CompanyEmployeeDocument::requiredTypes(),
             'optionalDocumentTypes' => CompanyEmployeeDocument::optionalTypes(),
+            'habilitations' => $employee->documents->filter(
+                fn (CompanyEmployeeDocument $document): bool => $document->isHabilitation(),
+            )->values(),
         ]);
     }
 
@@ -358,13 +361,49 @@ class CompanyEmployeeController extends Controller
             ->with('status', 'L’employé a été soumis pour validation.');
     }
 
+    public function storeHabilitation(Request $request, CompanyEmployee $employee): RedirectResponse
+    {
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:100'],
+        ], [
+            'title.required' => 'L’intitulé de l’habilitation est obligatoire.',
+            'title.max' => 'L’intitulé de l’habilitation ne peut pas dépasser 100 caractères.',
+        ]);
+        $request->merge(['label' => $validated['title']]);
+        $type = CompanyEmployeeDocument::TYPE_HABILITATION_PREFIX
+            .substr(str_replace('-', '', Str::uuid()->toString()), 0, 28);
+
+        return $this->storeDocument($request, $employee, $type);
+    }
+
+    public function updateHabilitation(
+        Request $request,
+        CompanyEmployee $employee,
+        CompanyEmployeeDocument $document,
+    ): RedirectResponse {
+        $employee = $this->ownedEmployee($request, $employee);
+        $document = $employee->documents()->findOrFail($document->getKey());
+        abort_unless($document->isHabilitation(), 404);
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:100'],
+        ], [
+            'title.required' => 'L’intitulé de l’habilitation est obligatoire.',
+            'title.max' => 'L’intitulé de l’habilitation ne peut pas dépasser 100 caractères.',
+        ]);
+        $request->merge(['label' => $validated['title']]);
+
+        return $this->storeDocument($request, $employee, $document->type);
+    }
+
     public function storeDocument(Request $request, CompanyEmployee $employee, string $type): RedirectResponse
     {
         $employee = $this->ownedEmployee($request, $employee);
-        abort_unless(in_array($type, CompanyEmployeeDocument::allTypes(), true), 404);
+        $isHabilitation = CompanyEmployeeDocument::isHabilitationType($type);
+        abort_unless(in_array($type, CompanyEmployeeDocument::allTypes(), true) || $isHabilitation, 404);
         $validationRules = [
             'document' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'mimetypes:application/pdf,image/jpeg,image/png', 'max:10240'],
             'issued_at' => ['nullable', 'date'],
+            'label' => $isHabilitation ? ['required', 'string', 'max:100'] : ['prohibited'],
         ];
 
         if (DocumentExpirationPolicy::requiresExpirationDate(CompanyEmployeeDocument::class, $type)) {
@@ -386,7 +425,7 @@ class CompanyEmployeeController extends Controller
 
         $fileName = $this->generatedDocumentFileName(
             $file,
-            CompanyEmployeeDocument::labelForType($type),
+            $isHabilitation ? $validated['label'] : CompanyEmployeeDocument::labelForType($type),
             $employee->cin ?: trim($employee->first_name.' '.$employee->last_name) ?: (string) $employee->getKey(),
         );
         $storedName = Str::uuid()->toString().'.'.$extension;
@@ -403,7 +442,7 @@ class CompanyEmployeeController extends Controller
         $prestataire = $this->currentPrestataire($request);
 
         try {
-            DB::transaction(function () use ($employee, $file, $fileName, $path, $validated, $prestataire, $type): void {
+            DB::transaction(function () use ($employee, $file, $fileName, $path, $validated, $prestataire, $type, $isHabilitation): void {
                 $lockedEmployee = CompanyEmployee::query()
                     ->whereKey($employee->getKey())
                     ->lockForUpdate()
@@ -416,7 +455,9 @@ class CompanyEmployeeController extends Controller
                 if ($document === null) {
                     $document = $lockedEmployee->documents()->create([
                         'type' => $type,
-                        'label' => CompanyEmployeeDocument::labelForType($type),
+                        'label' => $isHabilitation
+                            ? $validated['label']
+                            : CompanyEmployeeDocument::labelForType($type),
                         'status' => CompanyEmployeeDocument::STATUS_DRAFT,
                     ]);
                 }
@@ -441,6 +482,9 @@ class CompanyEmployeeController extends Controller
                 }
 
                 $document->update($documentAttributes);
+                if ($isHabilitation) {
+                    $document->update(['label' => $validated['label']]);
+                }
 
                 $currentVersion?->update(['is_current' => false]);
                 $version = $document->versions()->create([
@@ -468,6 +512,7 @@ class CompanyEmployeeController extends Controller
                     'reason' => $isReplacement ? 'Remplacement du document.' : 'Ajout du document.',
                     'metadata' => [
                         'document_type' => $type,
+                        'document_label' => $document->displayLabel(),
                         'file_name' => $fileName,
                         'version' => $version->version,
                     ],

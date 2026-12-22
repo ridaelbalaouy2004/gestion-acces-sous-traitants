@@ -217,6 +217,12 @@ class DelegatedDossierController extends Controller
             )));
 
         $company->employees->each(function (CompanyEmployee $employee): void {
+            $employee->setRelation(
+                'habilitations',
+                $employee->documents->filter(
+                    fn (CompanyEmployeeDocument $document): bool => $document->isHabilitation(),
+                )->values(),
+            );
             $employeeDocumentsByType = $employee->documents->keyBy('type');
             $employee->setRelation('documentsForDisplay', collect(CompanyEmployeeDocument::allTypes())
                 ->map(fn (string $type): CompanyEmployeeDocument => $employeeDocumentsByType->get($type)

@@ -144,7 +144,12 @@ class CompanyEmployeeController extends Controller
 
         return $this->page('gestionnaire.employees.show', [
             'employee' => $employee,
-            'documentsForDisplay' => $employee->documents,
+            'documentsForDisplay' => $employee->documents->reject(
+                fn (CompanyEmployeeDocument $document): bool => $document->isHabilitation(),
+            )->values(),
+            'habilitations' => $employee->documents->filter(
+                fn (CompanyEmployeeDocument $document): bool => $document->isHabilitation(),
+            )->values(),
             'expirationAlertsByDocument' => $expirationAlertService->forDocumentsById($employee->documents),
             'trainingExpirationAlerts' => $employee->trainings
                 ->mapWithKeys(fn (CompanyEmployeeTraining $training): array => [

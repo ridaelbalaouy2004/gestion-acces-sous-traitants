@@ -72,6 +72,7 @@
                     <x-file-upload
                         id="profile_photo"
                         name="profile_photo"
+                        :actions-below="true"
                         accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                         :max-bytes="5242880"
                     />

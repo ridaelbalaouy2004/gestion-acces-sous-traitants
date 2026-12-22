@@ -64,7 +64,7 @@ class CompanyEmployeeWorkflowTest extends TestCase
         $this->assertSame('AB12345', $firstEmployee->cin);
         $this->assertCount(2, $firstCompany->employees);
         $this->assertCount(1, $secondCompany->employees);
-        $this->assertCount(8, $firstEmployee->documents);
+        $this->assertCount(count(CompanyEmployeeDocument::allTypes()), $firstEmployee->documents);
 
         $this->actingAs($prestataire)
             ->from(route('prestataire.employees.create'))
@@ -152,6 +152,8 @@ class CompanyEmployeeWorkflowTest extends TestCase
 
         $this->get(route('prestataire.employees.show', $employee))
             ->assertOk()
+            ->assertSee('data-file-dropzone', false)
+            ->assertSee('data-actions-below="true"', false)
             ->assertSee('src="'.$photoUrl.'"', false);
         $photoResponse = $this->get($photoUrl)
             ->assertOk()
@@ -429,6 +431,26 @@ class CompanyEmployeeWorkflowTest extends TestCase
 
         $this->actingAs($otherPrestataire)
             ->get(route('prestataire.employees.show', $employee))
+            ->assertNotFound();
+        $this->actingAs($otherPrestataire)
+            ->post(route('prestataire.employees.habilitations.store', $employee), [
+                'title' => 'Accès interdit',
+                'document' => UploadedFile::fake()->create('interdit.pdf', 100, 'application/pdf'),
+            ])
+            ->assertNotFound();
+
+        $this->actingAs($owner)
+            ->post(route('prestataire.employees.habilitations.store', $employee), [
+                'title' => 'Habilitation privée',
+                'document' => UploadedFile::fake()->create('habilitation-privee.pdf', 100, 'application/pdf'),
+            ])
+            ->assertRedirect(route('prestataire.employees.show', $employee));
+        $habilitation = $employee->documents()->where('label', 'Habilitation privée')->firstOrFail();
+        $this->actingAs($otherPrestataire)
+            ->put(route('prestataire.employees.habilitations.update', [$employee, $habilitation]), [
+                'title' => 'Modification interdite',
+                'document' => UploadedFile::fake()->create('interdit.pdf', 100, 'application/pdf'),
+            ])
             ->assertNotFound();
 
         $this->actingAs($owner)
@@ -1137,30 +1159,37 @@ class CompanyEmployeeWorkflowTest extends TestCase
         ]);
         $employee->update(['status' => CompanyEmployee::STATUS_PENDING]);
         $this->validateRequiredEmployeeDocuments($employee);
-        $optionalDocument = $employee->documents()
-            ->where('type', CompanyEmployeeDocument::TYPE_HABILITATIONS)
-            ->firstOrFail();
-        $optionalDocument->update([
-            'status' => CompanyEmployeeDocument::STATUS_PENDING,
-            'file_name' => 'habilitations.pdf',
-            'file_path' => 'company-employees/'.$employee->getKey().'/habilitations.pdf',
-        ]);
+
+        $this->actingAs($prestataire)
+            ->post(route('prestataire.employees.habilitations.store', $employee), [
+                'title' => 'Habilitation électrique',
+                'document' => UploadedFile::fake()->create('habilitations.pdf', 100, 'application/pdf'),
+                'expires_at' => now()->addYear()->toDateString(),
+            ])
+            ->assertRedirect(route('prestataire.employees.show', $employee));
+        $optionalDocument = $employee->documents()->where('label', 'Habilitation électrique')->firstOrFail();
 
         $this->actingAs($manager)
-            ->post(route('gestionnaire.employees.approve', $employee))
+            ->get(route('gestionnaire.employees.show', $employee))
+            ->assertOk()
+            ->assertSee('Habilitations')
+            ->assertSee('Habilitation électrique')
+            ->assertSee('Valider cette habilitation')
+            ->assertSee('Rejeter cette habilitation');
+
+        $this->post(route('gestionnaire.employees.approve', $employee))
             ->assertStatus(409)
-            ->assertSeeText('Habilitations')
+            ->assertSeeText('Habilitation électrique')
             ->assertSeeText('en attente de validation');
 
-        $optionalDocument->update([
-            'status' => CompanyEmployeeDocument::STATUS_VALIDATED,
-            'expires_at' => now()->subDay()->toDateString(),
-        ]);
+        $this->post(route('gestionnaire.employees.documents.approve', [$employee, $optionalDocument]))
+            ->assertRedirect(route('gestionnaire.employees.show', $employee));
+        $optionalDocument->currentVersion()->firstOrFail()->update(['expires_at' => now()->subDay()->toDateString()]);
         $this->post(route('gestionnaire.employees.approve', $employee))
             ->assertStatus(409)
             ->assertSeeText('date d’expiration dépassée');
 
-        $optionalDocument->update(['expires_at' => now()->addYear()->toDateString()]);
+        $optionalDocument->currentVersion()->firstOrFail()->update(['expires_at' => now()->addYear()->toDateString()]);
         $this->post(route('gestionnaire.employees.approve', $employee))
             ->assertRedirect(route('gestionnaire.employees.show', $employee));
 
@@ -1209,22 +1238,35 @@ class CompanyEmployeeWorkflowTest extends TestCase
         $this->assertSame(CompanyEmployee::STATUS_VALIDATED, $employee->fresh()->status);
     }
 
-    public function test_prestataire_can_upload_habilitations_when_its_document_row_is_missing(): void
+    public function test_prestataire_can_add_and_renew_multiple_habilitations_with_private_version_history(): void
     {
+        Storage::fake('documents_private');
         $prestataire = $this->makePrestataire('Prestataire nouvel upload');
         $company = $this->makeCompany($prestataire, 'Entreprise nouvel upload', Company::STATUS_VALIDATED);
         $employee = $this->createEmployee($prestataire, $company);
-        $employee->documents()->where('type', CompanyEmployeeDocument::TYPE_HABILITATIONS)->delete();
 
-        $document = $this->uploadDocument(
-            $prestataire,
-            $employee,
-            CompanyEmployeeDocument::TYPE_HABILITATIONS,
-            'habilitations.pdf',
+        foreach (['Habilitation électrique', 'Travail en hauteur'] as $title) {
+            $this->actingAs($prestataire)
+                ->post(route('prestataire.employees.habilitations.store', $employee), [
+                    'title' => $title,
+                    'document' => UploadedFile::fake()->create(str_replace(' ', '-', $title).'.pdf', 100, 'application/pdf'),
+                    'expires_at' => now()->addYear()->toDateString(),
+                ])
+                ->assertRedirect(route('prestataire.employees.show', $employee));
+        }
+
+        $habilitations = $employee->documents()->get()->filter(
+            fn (CompanyEmployeeDocument $document): bool => $document->isHabilitation(),
+        );
+        $this->assertCount(2, $habilitations);
+        $this->assertSame(
+            ['Habilitation électrique', 'Travail en hauteur'],
+            $habilitations->pluck('label')->sort()->values()->all(),
         );
 
-        $this->assertSame(CompanyEmployeeDocument::TYPE_HABILITATIONS, $document->type);
+        $document = $employee->documents()->where('label', 'Habilitation électrique')->firstOrFail();
         $this->assertSame(CompanyEmployeeDocument::STATUS_PENDING, $document->status);
+        $this->assertStringStartsWith(CompanyEmployeeDocument::TYPE_HABILITATION_PREFIX, $document->type);
         Storage::disk('documents_private')->assertExists($document->file_path);
         $this->assertDatabaseHas('company_employee_document_versions', [
             'company_employee_document_id' => $document->getKey(),
@@ -1236,6 +1278,76 @@ class CompanyEmployeeWorkflowTest extends TestCase
             'company_employee_document_id' => $document->getKey(),
             'action' => 'document_uploaded',
         ]);
+
+        $this->actingAs($prestataire)
+            ->put(route('prestataire.employees.habilitations.update', [$employee, $document]), [
+                'title' => 'Habilitation électrique renouvelée',
+                'document' => UploadedFile::fake()->create('habilitation-electrique-renouvelee.pdf', 120, 'application/pdf'),
+                'expires_at' => now()->addYears(2)->toDateString(),
+            ])
+            ->assertRedirect(route('prestataire.employees.show', $employee));
+
+        $document->refresh();
+        $this->assertSame('Habilitation électrique renouvelée', $document->displayLabel());
+        $this->assertSame(CompanyEmployeeDocument::STATUS_PENDING, $document->status);
+        $this->assertCount(2, $document->versions()->get());
+        $this->assertSame(2, $document->currentVersion()->value('version'));
+
+        $this->get(route('prestataire.employees.show', $employee))
+            ->assertOk()
+            ->assertSee('Habilitations')
+            ->assertSee('Habilitation électrique renouvelée')
+            ->assertSee('Travail en hauteur')
+            ->assertSee('id="employee-habilitations"', false);
+
+        $this->post(route('prestataire.employees.documents.store', [
+            $employee,
+            CompanyEmployeeDocument::TYPE_HABILITATIONS,
+        ]))->assertNotFound();
+    }
+
+    public function test_manager_rejection_of_habilitation_preserves_reason_and_synchronizes_employee_status(): void
+    {
+        $prestataire = $this->makePrestataire('Prestataire rejet habilitation');
+        $manager = $this->makeManager('Gestionnaire rejet habilitation');
+        $this->assignPrestataireToManager($manager, $prestataire);
+        $company = $this->makeCompany($prestataire, 'Entreprise rejet habilitation', Company::STATUS_VALIDATED);
+        $employee = $this->createEmployee($prestataire, $company);
+        $employee->update(['status' => CompanyEmployee::STATUS_PENDING]);
+        $this->validateRequiredEmployeeDocuments($employee);
+        $this->actingAs($prestataire)
+            ->post(route('prestataire.employees.habilitations.store', $employee), [
+                'title' => 'Habilitation électrique',
+                'document' => UploadedFile::fake()->create('habilitation.pdf', 100, 'application/pdf'),
+            ])
+            ->assertRedirect(route('prestataire.employees.show', $employee));
+        $habilitation = $employee->documents()->where('label', 'Habilitation électrique')->firstOrFail();
+
+        $this->actingAs($manager)
+            ->post(route('gestionnaire.employees.documents.reject', [$employee, $habilitation]))
+            ->assertSessionHasErrors('reason');
+        $this->post(route('gestionnaire.employees.documents.reject', [$employee, $habilitation]), [
+            'reason' => 'Le justificatif doit être remplacé.',
+        ])->assertRedirect(route('gestionnaire.employees.show', $employee));
+
+        $this->assertSame(CompanyEmployeeDocument::STATUS_REJECTED, $habilitation->fresh()->status);
+        $this->assertSame(CompanyEmployee::STATUS_REJECTED, $employee->fresh()->status);
+        $this->assertDatabaseHas('company_employee_histories', [
+            'company_employee_id' => $employee->getKey(),
+            'company_employee_document_id' => $habilitation->getKey(),
+            'action' => 'document_rejected',
+            'reason' => 'Le justificatif doit être remplacé.',
+        ]);
+
+        $this->actingAs($prestataire)
+            ->put(route('prestataire.employees.habilitations.update', [$employee, $habilitation]), [
+                'title' => 'Habilitation électrique',
+                'document' => UploadedFile::fake()->create('habilitation-renouvelee.pdf', 100, 'application/pdf'),
+            ])
+            ->assertRedirect(route('prestataire.employees.show', $employee));
+
+        $this->assertSame(CompanyEmployeeDocument::STATUS_PENDING, $habilitation->fresh()->status);
+        $this->assertSame(CompanyEmployee::STATUS_PENDING, $employee->fresh()->status);
     }
 
     public function test_manager_cannot_complete_a_draft_outside_delegated_management(): void

@@ -157,6 +157,13 @@ Route::middleware([
             ->whereNumber('employee')
             ->name('employees.photo');
         Route::post('/mon-equipe/{employee}/submit', [PrestataireCompanyEmployeeController::class, 'submit'])->whereNumber('employee')->name('employees.submit');
+        Route::post('/mon-equipe/{employee}/habilitations', [PrestataireCompanyEmployeeController::class, 'storeHabilitation'])
+            ->whereNumber('employee')
+            ->name('employees.habilitations.store');
+        Route::put('/mon-equipe/{employee}/habilitations/{document}', [PrestataireCompanyEmployeeController::class, 'updateHabilitation'])
+            ->whereNumber(['employee', 'document'])
+            ->scopeBindings()
+            ->name('employees.habilitations.update');
         Route::post('/mon-equipe/{employee}/formations', [PrestataireCompanyEmployeeTrainingController::class, 'store'])
             ->whereNumber('employee')
             ->name('employees.trainings.store');

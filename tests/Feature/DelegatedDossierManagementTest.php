@@ -298,6 +298,13 @@ class DelegatedDossierManagementTest extends TestCase
             'label' => CompanyEmployeeDocument::labelForType($employeeDocumentType),
             'status' => CompanyEmployeeDocument::STATUS_DRAFT,
         ]);
+        $employee->documents()->create([
+            'type' => CompanyEmployeeDocument::TYPE_HABILITATION_PREFIX.'test',
+            'label' => 'Habilitation délégataire',
+            'status' => CompanyEmployeeDocument::STATUS_PENDING,
+            'file_name' => 'habilitation.pdf',
+            'file_path' => 'company-employees/'.$employee->getKey().'/habilitation.pdf',
+        ]);
         $secondEmployee = $company->employees()->create([
             'first_name' => 'Deuxième',
             'last_name' => 'Employé',
@@ -376,6 +383,8 @@ class DelegatedDossierManagementTest extends TestCase
         $detailResponse = $this->get(route('gestionnaire.delegated.companies.show', [$prestataire, $company]))
             ->assertOk()
             ->assertSee('Employée Détail')
+            ->assertSee('Habilitation délégataire')
+            ->assertSee('Habilitations')
             ->assertSee('Deuxième Employé')
             ->assertSee('Machine détail')
             ->assertSee('Deuxième machine')

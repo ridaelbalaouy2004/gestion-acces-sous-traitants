@@ -129,6 +129,7 @@
                                 <x-file-upload
                                     id="document-{{ $document->type }}"
                                     name="document"
+                                    :actions-below="true"
                                     accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                                     :max-bytes="10485760"
                                     required
@@ -147,10 +148,8 @@
                                     @error('expires_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                                 </div>
                             @endif
+                                <p class="text-xs text-slate-600 sm:col-span-full">Les dates sont enregistrées avec le fichier envoyé. Vous pourrez ensuite ajuster celles de la version courante sans remplacer le fichier.</p>
                         </div>
-                        @if ($document->file_path)
-                            <p class="text-xs text-slate-600">Ce formulaire téléverse ou remplace un fichier. Pour modifier les dates de la version actuelle sans fichier, utilisez « Modifier les dates » ci-dessous.</p>
-                        @endif
                         <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100">Enregistrer le document</button>
                     </form>
                     @php($dateEditableVersion = $document->versions->firstWhere('is_current', true))
@@ -163,6 +162,140 @@
                     ])
                 </article>
             @endforeach
+        </section>
+
+        <section class="space-y-4" id="employee-habilitations">
+            <div>
+                <h3 class="text-lg font-bold text-slate-900">Habilitations</h3>
+                <p class="mt-1 text-sm text-slate-600">Ajoutez plusieurs habilitations avec leur justificatif. Chaque document conserve son statut et son historique de versions.</p>
+            </div>
+
+            <form method="POST" action="{{ route('prestataire.employees.habilitations.store', $employee) }}" enctype="multipart/form-data" data-document-upload-form class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                @csrf
+                <h4 class="text-base font-semibold text-slate-900">Ajouter une habilitation</h4>
+                <div class="mt-4 grid gap-4 sm:grid-cols-2">
+                    <div>
+                        <label for="habilitation-title" class="mb-1.5 block text-sm font-semibold text-slate-700">Intitulé de l’habilitation <span class="text-red-600">*</span></label>
+                        <input id="habilitation-title" name="title" type="text" maxlength="100" value="{{ old('title') }}" required class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                        @error('title')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                    </div>
+                    <div>
+                        <label for="habilitation-issued-at" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’émission</label>
+                        <input id="habilitation-issued-at" name="issued_at" type="date" value="{{ old('issued_at') }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                        @error('issued_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                    </div>
+                    <div>
+                        <label for="habilitation-expires-at" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration / validité</label>
+                        <input id="habilitation-expires-at" name="expires_at" type="date" value="{{ old('expires_at') }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                        @error('expires_at')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label for="habilitation-document" class="mb-1.5 block text-sm font-semibold text-slate-700">Justificatif <span class="text-red-600">*</span></label>
+                        <x-file-upload
+                            id="habilitation-document"
+                            name="document"
+                            :actions-below="true"
+                            accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                            :max-bytes="10485760"
+                            required
+                        />
+                        <p class="mt-1 text-xs text-slate-500">PDF, JPG, JPEG ou PNG · 10 Mo maximum.</p>
+                        @error('document')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                    </div>
+                </div>
+                <button type="submit" class="mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800">Ajouter l’habilitation</button>
+            </form>
+
+            <div class="grid min-w-0 gap-4">
+                @forelse ($habilitations as $habilitation)
+                    @php($currentHabilitationVersion = $habilitation->versions->firstWhere('is_current', true))
+                    <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                        <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                            <div>
+                                <h4 class="text-base font-semibold text-slate-900">{{ $habilitation->displayLabel() }}</h4>
+                                @include('shared.company-employees.status', ['status' => $habilitation->status])
+                                @include('shared.expiration-alerts', ['alerts' => $expirationAlertsByDocument[$habilitation->getKey()] ?? []])
+                                @include('shared.document-rejection-reason', ['document' => $habilitation])
+                            </div>
+                            @if ($habilitation->file_path)
+                                @include('shared.private-document-actions', [
+                                    'previewUrl' => in_array($habilitation->mime_type, ['application/pdf', 'image/jpeg', 'image/png'], true)
+                                        ? route('prestataire.employees.documents.preview', [$employee, $habilitation])
+                                        : null,
+                                    'downloadUrl' => route('prestataire.employees.documents.download', [$employee, $habilitation]),
+                                    'downloadLabel' => 'Télécharger le justificatif',
+                                    'fileName' => $habilitation->file_name,
+                                ])
+                            @endif
+                        </div>
+                        <dl class="mt-4 grid gap-4 sm:grid-cols-2">
+                            <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’émission</dt><dd class="mt-1 text-sm text-slate-800">{{ $habilitation->effectiveIssuedAt()?->format('d/m/Y') ?? 'Non renseignée' }}</dd></div>
+                            <div><dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Date d’expiration / validité</dt><dd class="mt-1 text-sm text-slate-800">{{ $habilitation->effectiveExpiresAt()?->format('d/m/Y') ?? 'Non renseignée' }}</dd></div>
+                        </dl>
+                        @if ($habilitation->versions->where('is_current', false)->isNotEmpty())
+                            <div class="mt-4 border-t border-slate-100 pt-4">
+                                <h5 class="text-sm font-semibold text-slate-800">Justificatifs précédents</h5>
+                                <ul class="mt-2 space-y-2">
+                                    @foreach ($habilitation->versions->where('is_current', false) as $version)
+                                        <li class="flex flex-wrap items-center justify-between gap-2 text-sm">
+                                            <span class="block max-w-[200px] truncate text-slate-600 sm:max-w-xs" title="{{ $version->file_name }}">Version {{ $version->version }} · {{ $version->file_name }}</span>
+                                            <a href="{{ route('prestataire.employees.documents.versions.download', [$employee, $habilitation, $version]) }}" class="font-semibold text-blue-700 hover:text-blue-900">Télécharger</a>
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            </div>
+                        @endif
+                        <form method="POST" action="{{ route('prestataire.employees.habilitations.update', [$employee, $habilitation]) }}" enctype="multipart/form-data" data-document-upload-form class="mt-5 grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                            @csrf
+                            @method('PUT')
+                            <div class="grid gap-4 sm:grid-cols-2">
+                                <div>
+                                    <label for="habilitation-title-{{ $habilitation->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Intitulé de l’habilitation <span class="text-red-600">*</span></label>
+                                    <input id="habilitation-title-{{ $habilitation->id }}" name="title" type="text" maxlength="100" value="{{ $habilitation->displayLabel() }}" required class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                </div>
+                                <div>
+                                    <label for="habilitation-issued-at-{{ $habilitation->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’émission</label>
+                                    <input id="habilitation-issued-at-{{ $habilitation->id }}" name="issued_at" type="date" value="{{ $habilitation->effectiveIssuedAt()?->format('Y-m-d') }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                </div>
+                                <div>
+                                    <label for="habilitation-expires-at-{{ $habilitation->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Date d’expiration / validité</label>
+                                    <input id="habilitation-expires-at-{{ $habilitation->id }}" name="expires_at" type="date" value="{{ $habilitation->effectiveExpiresAt()?->format('Y-m-d') }}" class="form-control min-h-11 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900">
+                                </div>
+                                <div>
+                                    <label for="habilitation-document-{{ $habilitation->id }}" class="mb-1.5 block text-sm font-semibold text-slate-700">Remplacer le justificatif <span class="text-red-600">*</span></label>
+                                    <x-file-upload
+                                        id="habilitation-document-{{ $habilitation->id }}"
+                                        name="document"
+                                        :actions-below="true"
+                                        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                                        :max-bytes="10485760"
+                                        required
+                                    />
+                                </div>
+                            </div>
+                            <button type="submit" class="inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100">Enregistrer</button>
+                        </form>
+                        @include('shared.current-document-version-date-editor', [
+                            'resource' => $employee,
+                            'document' => $habilitation,
+                            'version' => $currentHabilitationVersion,
+                            'dateUpdateRoute' => 'prestataire.employees.documents.versions.dates.update',
+                            'canEditDates' => true,
+                        ])
+                        @if ($habilitation->file_path && $habilitation->status !== 'validated')
+                            <form method="POST" action="{{ route('prestataire.employees.documents.remove', [$employee, $habilitation]) }}" data-confirm="Le fichier courant sera retiré. Les versions antérieures et l’historique seront conservés." class="mt-4">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="inline-flex min-h-9 items-center rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">Retirer le fichier courant</button>
+                            </form>
+                        @endif
+                    </article>
+                @empty
+                    <div class="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
+                        <p class="text-sm text-slate-600">Aucune habilitation enregistrée pour cet employé.</p>
+                    </div>
+                @endforelse
+            </div>
         </section>
 
         <section class="space-y-4">
@@ -207,6 +340,7 @@
                         <x-file-upload
                             id="training-certificate"
                             name="certificate"
+                            :actions-below="true"
                             accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                             :max-bytes="10485760"
                         />
@@ -332,6 +466,7 @@
                                 <x-file-upload
                                     id="training-certificate-{{ $training->id }}"
                                     name="certificate"
+                                    :actions-below="true"
                                     accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                                     :max-bytes="10485760"
                                 />
@@ -371,7 +506,7 @@
         </section>
 
         @include('shared.company-document-version-history', [
-            'documents' => $employee->documents,
+            'documents' => $employee->documents->reject(fn ($document) => $document->isHabilitation()),
             'resource' => $employee,
             'previewRoute' => 'prestataire.employees.documents.versions.preview',
             'downloadRoute' => 'prestataire.employees.documents.versions.download',
