@@ -47,7 +47,7 @@ return new class extends Migration
                 $table->foreignId('assigned_by')->constrained('users')->restrictOnDelete();
                 $table->timestamps();
 
-                $table->primary(['manager_id', 'prestataire_id']);
+                $table->primary(['manager_id', 'prestataire_id'], 'mpa_manager_prestataire_pk');
                 $table->index(['prestataire_id', 'manager_id']);
             });
         }
@@ -61,8 +61,8 @@ return new class extends Migration
                 $table->string('action', 16);
                 $table->timestamp('created_at')->useCurrent();
 
-                $table->index(['manager_id', 'created_at']);
-                $table->index(['prestataire_id', 'created_at']);
+                $table->index(['manager_id', 'created_at'], 'mpah_manager_created_idx');
+                $table->index(['prestataire_id', 'created_at'], 'mpah_prestataire_created_idx');
             });
         }
 
