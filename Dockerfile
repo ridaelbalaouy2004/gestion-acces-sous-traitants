@@ -46,6 +46,7 @@ COPY . .
 
 RUN composer install --no-dev --optimize-autoloader --no-interaction \
     && npm run build \
+    && test -f public/build/manifest.json \
     && chown -R www-data:www-data storage bootstrap/cache \
     && chmod -R ug+rwX storage bootstrap/cache \
     && chmod +x docker-entrypoint.sh

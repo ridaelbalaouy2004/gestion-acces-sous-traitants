@@ -26,6 +26,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if ($this->app->environment('production')) {
+            URL::forceScheme('https');
+        }
+
         if (str_contains(request()->url(), 'trycloudflare.com')) {
             URL::forceScheme('https');
         }
