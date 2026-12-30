@@ -78,7 +78,8 @@ class CompanyToolingController extends Controller
                 ->whereNotNull('category')
                 ->where('category', '!=', '')
                 ->distinct()
-                ->orderBy('category')
+                ->reorder()
+                ->orderBy('category', 'asc')
                 ->pluck('category'),
             'filters' => $filters,
         ]);

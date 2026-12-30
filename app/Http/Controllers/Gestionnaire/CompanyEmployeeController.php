@@ -107,7 +107,8 @@ class CompanyEmployeeController extends Controller
                 ->whereNotNull('position')
                 ->where('position', '!=', '')
                 ->distinct()
-                ->orderBy('position')
+                ->reorder()
+                ->orderBy('position', 'asc')
                 ->pluck('position'),
             'filters' => $filters,
         ]);
