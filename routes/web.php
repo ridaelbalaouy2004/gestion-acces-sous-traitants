@@ -38,7 +38,13 @@ use App\Models\CompanyEmployeeDocument;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return view('welcome');
+    if (! auth()->check()) {
+        return to_route('login');
+    }
+
+    return auth()->user()->roles()->where('name', 'gestionnaire')->exists()
+        ? to_route('gestionnaire.dashboard')
+        : to_route('prestataire.dashboard');
 });
 
 Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');

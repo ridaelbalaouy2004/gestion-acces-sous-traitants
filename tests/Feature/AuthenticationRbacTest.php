@@ -25,6 +25,29 @@ class AuthenticationRbacTest extends TestCase
         }
     }
 
+    public function test_guest_visiting_root_is_redirected_to_login(): void
+    {
+        $this->get('/')->assertRedirect(route('login'));
+    }
+
+    public function test_prestataire_visiting_root_is_redirected_to_their_dashboard(): void
+    {
+        $prestataire = $this->userWithRole('prestataire');
+
+        $this->actingAs($prestataire)
+            ->get('/')
+            ->assertRedirect(route('prestataire.dashboard'));
+    }
+
+    public function test_gestionnaire_visiting_root_is_redirected_to_their_dashboard(): void
+    {
+        $gestionnaire = $this->userWithRole('gestionnaire');
+
+        $this->actingAs($gestionnaire)
+            ->get('/')
+            ->assertRedirect(route('gestionnaire.dashboard'));
+    }
+
     public function test_prestataire_can_access_their_dashboard(): void
     {
         $user = $this->userWithRole('prestataire');
