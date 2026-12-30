@@ -34,10 +34,6 @@ class CompanyDocumentsZipService
             throw new RuntimeException('La création d’archives ZIP n’est pas disponible sur ce serveur.');
         }
 
-        if (config('filesystems.disks.documents_private.driver') !== 'local') {
-            throw new RuntimeException('Le stockage privé configuré ne permet pas de créer cette archive.');
-        }
-
         $archivePath = tempnam(sys_get_temp_dir(), 'company-documents-');
 
         if ($archivePath === false) {
@@ -47,6 +43,7 @@ class CompanyDocumentsZipService
         $zip = new ZipArchive;
         $zipIsOpen = false;
         $addedFiles = 0;
+        $temporaryFiles = [];
 
         try {
             $openResult = $zip->open($archivePath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
@@ -102,6 +99,7 @@ class CompanyDocumentsZipService
                 $seenStoragePaths,
                 $usedArchiveNames,
                 $addedFiles,
+                $temporaryFiles,
             );
 
             foreach ($company->employees as $employee) {
@@ -114,6 +112,7 @@ class CompanyDocumentsZipService
                     $seenStoragePaths,
                     $usedArchiveNames,
                     $addedFiles,
+                    $temporaryFiles,
                 );
             }
 
@@ -127,6 +126,7 @@ class CompanyDocumentsZipService
                     $seenStoragePaths,
                     $usedArchiveNames,
                     $addedFiles,
+                    $temporaryFiles,
                 );
             }
 
@@ -140,6 +140,7 @@ class CompanyDocumentsZipService
                     $seenStoragePaths,
                     $usedArchiveNames,
                     $addedFiles,
+                    $temporaryFiles,
                 );
             }
 
@@ -148,6 +149,7 @@ class CompanyDocumentsZipService
             }
 
             $zipIsOpen = false;
+            $this->removeTemporaryFiles($temporaryFiles);
 
             if ($addedFiles === 0) {
                 $this->removeArchive($archivePath);
@@ -161,8 +163,20 @@ class CompanyDocumentsZipService
                 $zip->close();
             }
 
+            $cleanupException = null;
+
+            try {
+                $this->removeTemporaryFiles($temporaryFiles);
+            } catch (Throwable $cleanupFailure) {
+                $cleanupException = $cleanupFailure;
+            }
+
             if (is_file($archivePath) && ! unlink($archivePath)) {
                 throw new RuntimeException('L’archive temporaire n’a pas pu être nettoyée.', previous: $exception);
+            }
+
+            if ($cleanupException !== null) {
+                throw new RuntimeException('Les copies temporaires des documents n’ont pas pu être nettoyées.', previous: $cleanupException);
             }
 
             throw $exception;
@@ -180,6 +194,7 @@ class CompanyDocumentsZipService
      * @param  iterable<int, CompanyDocument|CompanyEmployeeDocument|CompanyMachineryDocument|CompanyToolingDocument>  $documents
      * @param  array<string, true>  $seenStoragePaths
      * @param  array<string, true>  $usedArchiveNames
+     * @param  array<int, string>  $temporaryFiles
      */
     private function addDocuments(
         ZipArchive $zip,
@@ -188,6 +203,7 @@ class CompanyDocumentsZipService
         array &$seenStoragePaths,
         array &$usedArchiveNames,
         int &$addedFiles,
+        array &$temporaryFiles,
     ): void {
         foreach ($documents as $document) {
             $currentVersion = $document->getRelation('currentVersion');
@@ -204,13 +220,13 @@ class CompanyDocumentsZipService
                 continue;
             }
 
-            $absolutePath = $this->resolvePrivateFilePath($storedPath);
+            $resolvedPath = $this->resolvePrivateFilePath($storedPath);
 
-            if ($absolutePath === null) {
+            if ($resolvedPath === null) {
                 continue;
             }
 
-            $storagePathKey = mb_strtolower(str_replace('\\', '/', $absolutePath));
+            $storagePathKey = mb_strtolower(str_replace('\\', '/', $resolvedPath));
 
             if (isset($seenStoragePaths[$storagePathKey])) {
                 continue;
@@ -224,7 +240,9 @@ class CompanyDocumentsZipService
                 $usedArchiveNames,
             );
 
-            if (! $zip->addFile($absolutePath, $archiveEntry)) {
+            $temporaryPath = $this->copyPrivateFileToTemporaryPath($resolvedPath, $temporaryFiles);
+
+            if (! $zip->addFile($temporaryPath, $archiveEntry)) {
                 throw new RuntimeException('Un document privé n’a pas pu être ajouté à l’archive.');
             }
 
@@ -238,6 +256,7 @@ class CompanyDocumentsZipService
      * @param  iterable<int, CompanyEmployeeDocument|CompanyMachineryDocument|CompanyToolingDocument>  $documents
      * @param  array<string, true>  $seenStoragePaths
      * @param  array<string, true>  $usedArchiveNames
+     * @param  array<int, string>  $temporaryFiles
      */
     private function addResourceDocuments(
         ZipArchive $zip,
@@ -248,6 +267,7 @@ class CompanyDocumentsZipService
         array &$seenStoragePaths,
         array &$usedArchiveNames,
         int &$addedFiles,
+        array &$temporaryFiles,
     ): void {
         $resourceName = trim((string) $resourceName);
         $resourceFolder = $this->safeDirectoryName(
@@ -266,6 +286,7 @@ class CompanyDocumentsZipService
             $seenStoragePaths,
             $usedArchiveNames,
             $addedFiles,
+            $temporaryFiles,
         );
     }
 
@@ -283,22 +304,61 @@ class CompanyDocumentsZipService
             return null;
         }
 
-        $disk = Storage::disk('documents_private');
-        $storageRoot = realpath($disk->path(''));
-        $absolutePath = realpath($disk->path($storedPath));
+        return Storage::disk('documents_private')->exists($storedPath) ? $normalizedPath : null;
+    }
 
-        if ($storageRoot === false || $absolutePath === false || ! is_file($absolutePath)) {
-            return null;
+    /**
+     * @param  array<int, string>  $temporaryFiles
+     */
+    private function copyPrivateFileToTemporaryPath(string $storedPath, array &$temporaryFiles): string
+    {
+        $source = Storage::disk('documents_private')->readStream($storedPath);
+
+        if (! is_resource($source)) {
+            throw new RuntimeException('Un document privé n’a pas pu être lu.');
         }
 
-        if (! is_readable($absolutePath)) {
-            throw new RuntimeException('Un document privé n’est pas accessible en lecture.');
+        $temporaryPath = tempnam(sys_get_temp_dir(), 'company-document-');
+
+        if ($temporaryPath === false) {
+            fclose($source);
+
+            throw new RuntimeException('Une copie temporaire d’un document privé n’a pas pu être créée.');
         }
 
-        $rootPrefix = mb_strtolower(rtrim(str_replace('\\', '/', $storageRoot), '/').'/');
-        $candidatePath = mb_strtolower(str_replace('\\', '/', $absolutePath));
+        $temporaryFiles[] = $temporaryPath;
+        $destination = fopen($temporaryPath, 'wb');
 
-        return str_starts_with($candidatePath, $rootPrefix) ? $absolutePath : null;
+        if (! is_resource($destination)) {
+            fclose($source);
+
+            throw new RuntimeException('Une copie temporaire d’un document privé n’a pas pu être ouverte.');
+        }
+
+        try {
+            $copiedBytes = stream_copy_to_stream($source, $destination);
+        } finally {
+            fclose($source);
+            fclose($destination);
+        }
+
+        if ($copiedBytes === false) {
+            throw new RuntimeException('Un document privé n’a pas pu être copié dans l’archive.');
+        }
+
+        return $temporaryPath;
+    }
+
+    /**
+     * @param  array<int, string>  $temporaryFiles
+     */
+    private function removeTemporaryFiles(array $temporaryFiles): void
+    {
+        foreach ($temporaryFiles as $temporaryFile) {
+            if (is_file($temporaryFile) && ! unlink($temporaryFile)) {
+                throw new RuntimeException('Une copie temporaire d’un document privé n’a pas pu être supprimée.');
+            }
+        }
     }
 
     private function safeFileName(?string $fileName, string $storedPath, int $documentId): string

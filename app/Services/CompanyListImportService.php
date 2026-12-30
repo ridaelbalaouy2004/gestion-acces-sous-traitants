@@ -582,16 +582,46 @@ class CompanyListImportService
             return $this->emptyPreview($document, 'Le fichier Excel n’est plus disponible dans le stockage privé.');
         }
 
-        $path = $disk->path($document->file_path);
-        $sourceHash = hash_file('sha256', $path);
+        $path = tempnam(sys_get_temp_dir(), 'company-excel-import-');
 
-        if (! is_string($sourceHash)) {
-            throw new RuntimeException('Impossible de vérifier le fichier Excel stocké.');
+        if ($path === false) {
+            throw new RuntimeException('Une copie temporaire du fichier Excel n’a pas pu être créée.');
         }
 
         $spreadsheet = null;
 
         try {
+            $sourceStream = $disk->readStream($document->file_path);
+
+            if (! is_resource($sourceStream)) {
+                throw new RuntimeException('Le fichier Excel stocké n’a pas pu être lu.');
+            }
+
+            $temporaryStream = fopen($path, 'wb');
+
+            if (! is_resource($temporaryStream)) {
+                fclose($sourceStream);
+
+                throw new RuntimeException('Une copie temporaire du fichier Excel n’a pas pu être ouverte.');
+            }
+
+            try {
+                $copiedBytes = stream_copy_to_stream($sourceStream, $temporaryStream);
+            } finally {
+                fclose($sourceStream);
+                fclose($temporaryStream);
+            }
+
+            if ($copiedBytes === false) {
+                throw new RuntimeException('Le fichier Excel stocké n’a pas pu être copié pour son analyse.');
+            }
+
+            $sourceHash = hash_file('sha256', $path);
+
+            if (! is_string($sourceHash)) {
+                throw new RuntimeException('Impossible de vérifier le fichier Excel stocké.');
+            }
+
             $readerType = IOFactory::identify($path);
 
             if (! in_array($readerType, ['Xls', 'Xlsx'], true)) {
@@ -736,6 +766,10 @@ class CompanyListImportService
             return $this->emptyPreview($document, 'Le fichier Excel est illisible ou endommagé.', $sourceHash);
         } finally {
             $spreadsheet?->disconnectWorksheets();
+
+            if (is_file($path) && ! unlink($path)) {
+                throw new RuntimeException('La copie temporaire du fichier Excel n’a pas pu être supprimée.');
+            }
         }
     }
 

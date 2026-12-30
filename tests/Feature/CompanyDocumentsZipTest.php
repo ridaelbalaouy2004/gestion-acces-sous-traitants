@@ -51,6 +51,11 @@ class CompanyDocumentsZipTest extends TestCase
 
     public function test_provider_downloads_only_current_private_files_in_the_four_zip_folders(): void
     {
+        config([
+            'filesystems.disks.documents_private.driver' => 's3',
+            'filesystems.disks.documents_private.root' => '',
+        ]);
+
         $prestataire = $this->userWithRole('prestataire');
         $company = $this->company($prestataire, 'Entreprise Démo');
         $this->companyDocument(

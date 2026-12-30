@@ -52,6 +52,11 @@ class CompanyListImportTest extends TestCase
     public function test_provider_submission_does_not_import_employees_until_manager_approval(): void
     {
         Storage::fake('documents_private');
+        config([
+            'filesystems.disks.documents_private.driver' => 's3',
+            'filesystems.disks.documents_private.root' => '',
+        ]);
+
         $provider = $this->makeUserWithRole('prestataire', 'Prestataire import employés');
         $otherProvider = $this->makeUserWithRole('prestataire', 'Prestataire autre import employés');
         $manager = $this->makeManagerForProvider($provider, 'Gestionnaire import employés');
